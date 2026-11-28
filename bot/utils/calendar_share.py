@@ -130,17 +130,14 @@ def upcoming_line(ev: dict) -> str:
 
 
 async def upcoming_events(db) -> list[dict]:
-    """The nearest published events not over yet (today's count until their start time), reduced by
-    the public page's own rules (community_page.public_events). At most `upcoming_count` (config)."""
+    """The nearest published events not over yet, by the public page's own rule (community_page.is_past:
+    today's count until start + community_page.past_after_hours). At most `upcoming_count` (config)."""
     from .community_page import public_events
     from .events_calendar import local_now
 
     now = local_now()
-    today, hhmm = now.date(), now.strftime("%H:%M")
     limit = max(0, int(share_cfg().get("upcoming_count", 2)))
-    ahead = [ev for ev in await public_events(db, today)
-             if ev["date"] > today or (ev["date"] == today and (not ev["time"] or ev["time"].zfill(5) >= hhmm))]
-    return ahead[:limit]
+    return [ev for ev in await public_events(db, now.date(), now) if not ev["past"]][:limit]
 
 
 def _more_line(month: str) -> tuple[str, str] | None:

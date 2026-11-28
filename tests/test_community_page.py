@@ -410,3 +410,63 @@ def test_only_published_events_open(tmp_path, kind):
             await opened(db, eid)
         assert err.value.status_code == 404
     run(tmp_path, body)
+
+
+# ── An event today is over a few hours after it starts (community_page.past_after_hours) ──
+
+from datetime import datetime as _datetime  # noqa: E402
+from zoneinfo import ZoneInfo as _ZoneInfo  # noqa: E402
+
+from bot.utils import calendar_share as _cs  # noqa: E402
+
+
+def _at(monkeypatch, hh, mm=0):
+    now = _datetime(2026, 11, 28, hh, mm, tzinfo=_ZoneInfo("Asia/Jerusalem"))
+    monkeypatch.setattr(events_calendar, "local_now", lambda: now)
+    return now
+
+
+def test_a_started_event_turns_past_after_the_grace_period(tmp_path, monkeypatch):
+    assert cpage.base_cfg()["past_after_hours"] == 3
+
+    async def body(db):
+        await event(db, "ערב משחקים", "2026-11-28", "20:00", place="תל אביב")
+        await event(db, "בלי שעה היום", "2026-11-28", "")
+        await event(db, "מחר", "2026-11-29", "20:00")
+        seen = {}
+        for hh, mm in ((19, 59), (21, 0), (22, 59), (23, 0), (23, 6)):
+            now = _at(monkeypatch, hh, mm)
+            evs = {e["title"]: e["past"] for e in await cpage.public_events(db, now.date(), now)}
+            seen[(hh, mm)] = evs
+            assert evs["בלי שעה היום"] is False and evs["מחר"] is False  # no time: ahead until the day ends
+        assert [seen[k]["ערב משחקים"] for k in ((19, 59), (21, 0), (22, 59), (23, 0), (23, 6))] == \
+            [False, False, False, True, True]  # before, inside, at and after the 3-hour grace
+    run(tmp_path, body)
+
+
+def test_the_page_cards_grid_and_caption_follow_the_same_rule(tmp_path, monkeypatch):
+    async def body(db):
+        await event(db, "ערב משחקים", "2026-11-28", "20:00")
+        await event(db, "פיקניק", "2026-12-05", "11:00")
+        _at(monkeypatch, 21, 0)  # started an hour ago: still ahead everywhere
+        _, text = await page(db)
+        assert "ערב משחקים" in text.split('class="line"')[-1]
+        assert [e["title"] for e in await _cs.upcoming_events(db)][:1] == ["ערב משחקים"]
+        now = _at(monkeypatch, 23, 6)  # Noam's screenshot: three hours later it is over
+        m = cpage.month_view(await cpage.public_events(db, now.date(), now), year=2026, month=11, today=now.date())
+        assert m["cards"] and all(e["title"] != "ערב משחקים" for e in m["cards"]) and m["cards_later"]
+        today_cell = next(c for c in m["cells"] if not c["out"] and c["day"] == 28)
+        assert today_cell["past"] and today_cell["today"]  # today's cell is dimmed once its events are over
+        assert [e["title"] for e in await _cs.upcoming_events(db)] == ["פיקניק"]
+    run(tmp_path, body)
+
+
+def test_today_is_not_dimmed_while_an_event_is_still_ahead(tmp_path, monkeypatch):
+    async def body(db):
+        await event(db, "מוקדם", "2026-11-28", "10:00")
+        await event(db, "ערב", "2026-11-28", "21:00")
+        now = _at(monkeypatch, 14, 0)
+        m = cpage.month_view(await cpage.public_events(db, now.date(), now), year=2026, month=11, today=now.date())
+        cell = next(c for c in m["cells"] if not c["out"] and c["day"] == 28)
+        assert not cell["past"] and [e["title"] for e in m["cards"]] == ["ערב"]
+    run(tmp_path, body)

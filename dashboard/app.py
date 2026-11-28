@@ -3919,7 +3919,7 @@ async def community_page(request: Request, month: str | None = None, db: Databas
         raise HTTPException(status_code=404)
     indexable = cpage.is_indexable() and month is None
     headers = {} if indexable else dict(_NOINDEX)
-    events = await cpage.public_events(db, now.date())
+    events = await cpage.public_events(db, now.date(), now)
     ctx = _community_context(now)
     if month and ctx["page_url"]:
         ctx["page_url"] = f"{ctx['page_url']}/{year:04d}-{mon:02d}"

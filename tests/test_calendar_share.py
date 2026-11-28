@@ -480,7 +480,7 @@ def event_lines(text):
 def test_the_two_nearest_upcoming_events_are_listed_with_city_only(tmp_path, fixed_now):
     async def body(db):
         await add(db, "היה כבר", "2026-11-20")
-        await add(db, "התחיל לפני שעה", "2026-11-27", "17:00")
+        await add(db, "התחיל לפני ארבע שעות", "2026-11-27", "14:00")  # over: start + past_after_hours (3) passed
         await add(db, "ערב משחקים @maya 054-1234567", "2026-11-27", "20:30",
                   place="בית קפה נחת, רחוב הרצל 12, ירושלים")
         await add(db, "פיקניק", "2026-12-05", "", place="פארק, רחוב הרצל 12")
@@ -499,7 +499,7 @@ def test_the_two_nearest_upcoming_events_are_listed_with_city_only(tmp_path, fix
         assert lines[3] == load_copy("calendar_share", "upcoming_line",
                                      when=load_copy("calendar_share", "upcoming_when", day=days[6], d=5, m=12),
                                      title="פיקניק", place="")
-        for hidden in ("הרצל", "054", "@maya", "נחת", "שלישי ברשימה", "היה כבר", "התחיל לפני שעה"):
+        for hidden in ("הרצל", "054", "@maya", "נחת", "שלישי ברשימה", "היה כבר", "התחיל לפני ארבע שעות"):
             assert hidden not in text, hidden
     run(tmp_path, body)
 

@@ -191,6 +191,7 @@ member_events:
 # dashboard Settings page and kept in data/community_page.json (survives deploys); these are the defaults.
 community_page:
   upcoming_count: 4           # "next up" events shown when nothing in the shown month is still ahead
+  past_after_hours: 3         # an event today counts as over this long after its start time (one with no time: at midnight)
   show_pictures: true         # event pictures (covers); a picture shows whatever its creator put in it
   indexable: false            # search engines: false = hidden like /cal (noindex header + meta)
   join:

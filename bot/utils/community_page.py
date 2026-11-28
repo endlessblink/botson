@@ -25,7 +25,7 @@ import logging
 import os
 import re
 import tempfile
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -274,10 +274,27 @@ def _cover_url(path: str | None) -> str | None:
     return f"/media/{p}"
 
 
-async def public_events(db, today: date) -> list[dict]:
-    """Every published event, reduced to what a stranger may see, in date order."""
-    from .copy import load_copy
+def is_past(day: date, hhmm: str, today: date, now: datetime | None) -> bool:
+    """Over: its day is before today, or it is today, has a start time, and that time plus
+    `past_after_hours` (settings) has passed. Today with no time stays ahead until the day ends."""
+    if day < today:
+        return True
+    if day > today or not hhmm or now is None or now.date() != today:
+        return False
+    hours = float(base_cfg().get("past_after_hours", 3))
+    h, m = (int(x) for x in hhmm.split(":"))
+    start = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    return now >= start + timedelta(hours=hours)
 
+
+async def public_events(db, today: date, now: datetime | None = None) -> list[dict]:
+    """Every published event, reduced to what a stranger may see, in date order. `now` (Israel time,
+    the page's clock) decides whether today's events are over yet; by default the current time."""
+    from .copy import load_copy
+    from .events_calendar import local_now
+
+    if now is None:
+        now = local_now()
     show_pictures = bool(base_cfg().get("show_pictures", True))
     days = load_copy("events_calendar", "day_names")
     out = []
@@ -298,7 +315,7 @@ async def public_events(db, today: date) -> list[dict]:
             "description": public_description(e.get("description"), e.get("location")),
             "title": title,
             "date": day,
-            "past": day < today,
+            "past": is_past(day, hhmm, today, now),
             "date_text": load_copy("community_page", "date", d=day.day, m=day.month),
             "when": (load_copy("community_page", "when", day=day_name, time=hhmm) if hhmm
                      else load_copy("community_page", "when_no_time", day=day_name)),
@@ -355,8 +372,10 @@ def _cells(in_month: list[dict], *, year: int, month: int, today: date) -> list[
     for n in range(1, _calendar.monthrange(year, month)[1] + 1):
         d = date(year, month, n)
         evs = by_day.get(d, [])
+        # Today is dimmed too once every event in it is over.
+        past = d < today or (d == today and bool(evs) and all(e["past"] for e in evs))
         cells.append({"out": False, "day": n, "events": evs, "shown": evs[:per_day], "more": max(0, len(evs) - per_day),
-                      "today": d == today, "past": d < today, "sat": d.weekday() == 5})
+                      "today": d == today, "past": past, "sat": d.weekday() == 5})
     while len(cells) % 7:
         cells.append({"out": True})
     return cells
