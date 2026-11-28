@@ -192,6 +192,67 @@
 </div>
 {% endif %}
 
+<!-- Event ideas: interest check before deciding (bot/utils/event_ideas.py) -->
+<div id="ideas-card" class="bg-[#0a0a0a] border border-[#1f1f1f] rounded-lg mt-4">
+    <div class="px-5 py-4 border-b border-[#1f1f1f]">
+        <h2 class="text-sm font-medium text-[#fafafa]">{{ ic.admin_title }}</h2>
+        <p class="text-xs text-[#a1a1aa] mt-1">{{ ic.admin_lead }}</p>
+    </div>
+    <div class="px-5 py-4 grid grid-cols-1 md:grid-cols-2 gap-3 border-b border-[#1f1f1f]">
+        <input type="text" id="idea-title" placeholder="{{ ic.f_title }}" class="md:col-span-2 bg-transparent border border-[#272727] rounded-md h-9 px-3 text-sm text-[#fafafa] placeholder:text-[#71717a] focus:outline-none focus:ring-1 focus:ring-[#d4d4d8]">
+        <input type="text" id="idea-when" placeholder="{{ ic.f_when }}" class="bg-transparent border border-[#272727] rounded-md h-9 px-3 text-sm text-[#fafafa] placeholder:text-[#71717a] focus:outline-none focus:ring-1 focus:ring-[#d4d4d8]">
+        <div class="flex items-center gap-2">
+            <select id="idea-place" onchange="document.getElementById('idea-city').hidden = this.value === 'online'" class="bg-[#0a0a0a] border border-[#272727] rounded-md h-9 px-2 text-sm text-[#fafafa]">
+                <option value="in_person">{{ ic.f_place_in }}</option>
+                <option value="online">{{ ic.f_place_online }}</option>
+            </select>
+            <input type="text" id="idea-city" placeholder="{{ ic.f_city }}" class="flex-1 bg-transparent border border-[#272727] rounded-md h-9 px-3 text-sm text-[#fafafa] placeholder:text-[#71717a] focus:outline-none focus:ring-1 focus:ring-[#d4d4d8]">
+        </div>
+        <textarea id="idea-desc" rows="2" placeholder="{{ ic.f_desc }}" class="md:col-span-2 bg-transparent border border-[#272727] rounded-md px-3 py-2 text-sm text-[#fafafa] placeholder:text-[#71717a] focus:outline-none focus:ring-1 focus:ring-[#d4d4d8]"></textarea>
+        <input type="url" id="idea-link" placeholder="{{ ic.f_link }}" dir="ltr" class="bg-transparent border border-[#272727] rounded-md h-9 px-3 text-sm text-[#fafafa] placeholder:text-[#71717a] focus:outline-none focus:ring-1 focus:ring-[#d4d4d8]">
+        <label class="flex items-center gap-2 text-xs text-[#a1a1aa]">{{ ic.f_cover }}
+            <input type="file" id="idea-cover" accept="image/png,image/jpeg,image/webp" onchange="uploadIdeaCover(event)" class="text-xs text-[#a1a1aa]">
+        </label>
+        <div class="md:col-span-2">
+            <button onclick="addIdea()" class="bg-[#fafafa] text-[#0a0a0a] hover:bg-[#e4e4e7] h-9 px-4 rounded-md text-sm font-medium cursor-pointer">{{ ic.add }}</button>
+        </div>
+    </div>
+    {% if ideas %}
+    <ul class="divide-y divide-[#1f1f1f]">
+        {% for i in ideas %}
+        <li class="px-5 py-3 {{ 'opacity-60' if i.status != 'open' }}" data-idea="{{ i.id }}">
+            <div class="flex items-start justify-between gap-4">
+                <div class="min-w-0">
+                    <div class="text-sm font-medium text-[#fafafa]">{{ i.title }}{% if i.status != 'open' %} <span class="text-xs text-[#71717a]">({{ ic.closed_label }})</span>{% endif %}</div>
+                    <div class="text-xs text-[#a1a1aa] mt-0.5">{{ [i.when_text, i.place] | select | join(' · ') }}</div>
+                    {% if i.total %}<div class="text-xs text-amber-300 mt-1.5">{{ ic.total | replace('{n}', i.total) }}</div>{% endif %}
+                    <div class="mt-1 space-y-0.5">
+                        {% for src in ['telegram', 'whatsapp', 'site'] %}{% if i.names[src] %}
+                        <div class="text-xs text-[#d4d4d8]"><span class="text-[#71717a]">{{ ic['src_' ~ src] }}:</span> {{ i.names[src] | map('default', ic.unnamed, true) | join(', ') }}</div>
+                        {% endif %}{% endfor %}
+                        {% if not i.total %}<div class="text-xs text-[#71717a]">{{ ic.nobody }}</div>{% endif %}
+                    </div>
+                </div>
+                <div class="flex flex-col items-end gap-1.5 shrink-0">
+                    {% if i.status == 'open' %}
+                    <button onclick="ideaToEvent({{ i | tojson | forceescape }})" class="text-xs text-[#a1a1aa] hover:text-[#fafafa] underline underline-offset-2">{{ ic.to_event }}</button>
+                    <button onclick="setIdeaStatus({{ i.id }}, 'closed')" class="text-xs text-[#a1a1aa] hover:text-[#fafafa] underline underline-offset-2">{{ ic.close }}</button>
+                    {% else %}
+                    <button onclick="setIdeaStatus({{ i.id }}, 'open')" class="text-xs text-[#a1a1aa] hover:text-[#fafafa] underline underline-offset-2">{{ ic.reopen }}</button>
+                    {% endif %}
+                </div>
+            </div>
+        </li>
+        {% endfor %}
+    </ul>
+    <div class="px-5 py-3 border-t border-[#1f1f1f] flex flex-wrap items-center gap-2">
+        <span class="text-xs text-[#a1a1aa]">{{ ic.publish }}:</span>
+        <button onclick="publishIdeas('real')" class="bg-transparent border border-[#272727] hover:border-[#3f3f3f] text-[#fafafa] h-8 px-3 rounded-md text-xs">{{ ic.publish_real }}</button>
+        <button onclick="publishIdeas('test')" class="bg-transparent border border-[#272727] hover:border-[#3f3f3f] text-[#fafafa] h-8 px-3 rounded-md text-xs">{{ ic.publish_test }}</button>
+    </div>
+    {% endif %}
+</div>
+
 <!-- Members whose events publish without approval -->
 <div class="bg-[#0a0a0a] border border-[#1f1f1f] rounded-lg mt-4">
     <div class="px-5 py-4 border-b border-[#1f1f1f]">
@@ -893,6 +954,53 @@ async function removeTrusted(platform, userId) {
     }
 }
 
+const IDEAS_COPY = {{ ic | tojson }};
+let ideaCoverPath = null;
+async function uploadIdeaCover(ev) {
+    var file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    var fd = new FormData();
+    fd.append('file', file);
+    try {
+        var r = await fetch('/api/covers/upload', {method: 'POST', body: fd});
+        if (!r.ok) throw new Error(await r.text());
+        var j = await r.json();
+        ideaCoverPath = j.path || j.cover_path || j.relative_path || null;
+    } catch (e) { showToast(e.message, 'error'); }
+}
+async function addIdea() {
+    var v = function (id) { return document.getElementById(id).value; };
+    if (!v('idea-title').trim()) { showToast(IDEAS_COPY.err_title, 'error'); return; }
+    try {
+        await apiCall('/api/event-ideas', {title: v('idea-title'), when_text: v('idea-when'), place_type: v('idea-place'),
+            city: v('idea-city'), description: v('idea-desc'), link: v('idea-link'), cover_path: ideaCoverPath});
+        showToast(IDEAS_COPY.added);
+        setTimeout(function () { location.reload(); }, 600);
+    } catch (e) { showToast(e.message, 'error'); }
+}
+async function setIdeaStatus(id, status) {
+    try { await apiCall('/api/event-ideas/' + id + '/status', {status: status}); location.reload(); }
+    catch (e) { showToast(e.message, 'error'); }
+}
+async function publishIdeas(mode) {
+    try {
+        var r = await apiCall('/api/event-ideas/publish', {mode: mode});
+        var msg = r.status === 'ok' ? IDEAS_COPY.published : (r.status === 'none' ? IDEAS_COPY.publish_none : IDEAS_COPY.publish_partial);
+        showToast(msg, r.status === 'ok' ? undefined : 'error');
+    } catch (e) { showToast(e.message, 'error'); }
+}
+function ideaToEvent(i) {
+    // Prefill the normal event form above with the idea; date and time are still chosen there.
+    if (typeof switchTab === 'function') switchTab('blank');
+    document.getElementById('event-title').value = i.title || '';
+    document.getElementById('event-desc').value = i.description || '';
+    document.getElementById('event-location').value = i.place_type === 'online' ? (i.place || '') : (i.city || '');
+    if (i.cover_path) { eventCoverPath = i.cover_path; setEventCoverStatus('✓ ' + i.cover_path, false); }
+    document.getElementById('event-title').dispatchEvent(new Event('input', {bubbles: true}));
+    document.getElementById('event-title').scrollIntoView({behavior: 'smooth', block: 'center'});
+    document.getElementById('event-date').focus({preventScroll: true});
+    showToast(IDEAS_COPY.to_event_done);
+}
 const PINS_COPY = {{ pins_copy | tojson }};
 async function setEventPin(eventId, pin) {
     try {

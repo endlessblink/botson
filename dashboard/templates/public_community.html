@@ -61,6 +61,40 @@
     {% endif %}
   </section>
 
+  {% if ideas %}
+  <section id="ideas" class="ideas" aria-labelledby="ideas-title">
+    <div class="head"><h2 id="ideas-title">{{ ic.section_title }}</h2></div>
+    <p class="note">{{ ic.section_lead }}</p>
+    <ul class="idea-list">
+      {% for i in ideas %}
+      <li class="idea" id="idea-{{ i.id }}">
+        {% if i.cover_url %}<div class="ipic"><img src="{{ i.cover_url }}" alt="" loading="lazy" decoding="async"></div>{% endif %}
+        <div class="itxt">
+          <h3>{{ i.title }}</h3>
+          {% if i.when or i.place %}<p class="imeta">{% if i.when %}<span>{{ i.when }}</span>{% endif %}{% if i.place %}<span class="city">{{ i.place }}</span>{% endif %}</p>{% endif %}
+          {% if i.description %}<p class="idesc">{{ i.description }}</p>{% endif %}
+          {% if i.link %}<a class="ilink" href="{{ i.link }}" rel="nofollow noopener" target="_blank">{{ i.link | replace('https://', '') | truncate(40, True) }}</a>{% endif %}
+          {% if i.answered %}
+          <div class="iact"><span class="icount">{{ i.count_text }}</span><span class="ibtn done">{{ ic.interested_done }}</span></div>
+          {% else %}
+          <details class="ask"{% if idea_error and idea_error.id == i.id %} open{% endif %}>
+            <summary class="iact"><span class="icount">{{ i.count_text }}</span><span class="ibtn">{{ ic.interested_button }}</span></summary>
+            <form class="sheet" method="post" action="/welcome/ideas/{{ i.id }}/interest">
+              <label class="sheet-q" for="name-{{ i.id }}">{{ ic.name_title }}</label>
+              <p class="sheet-hint">{{ ic.name_hint }}</p>
+              <input id="name-{{ i.id }}" name="name" type="text" maxlength="{{ idea_name_max }}" autocomplete="given-name"
+                     placeholder="{{ ic.name_placeholder }}" required>
+              {% if idea_error and idea_error.id == i.id %}<p class="sheet-err" role="alert">{{ ic[idea_error.key] }}</p>{% endif %}
+              <button type="submit" class="ibtn">{{ ic.name_submit }}</button>
+            </form>
+          </details>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 
 {% include "_public_community_join.html" %}
 </div>

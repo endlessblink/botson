@@ -90,6 +90,20 @@ event_pins:
     # until the end of the event's day; it is still unpinned explicitly the day after.
     durations_s: [86400, 604800, 2592000]
 
+# Interest check: event ideas the operator is only considering (bot/utils/event_ideas.py). One section on
+# the public page (/welcome#ideas) with an "interested" button; group posts only when the operator presses
+# publish on the Events page. The public page shows counts only, never names.
+event_ideas:
+  enabled: true
+  title_max_chars: 80
+  when_max_chars: 40
+  city_max_chars: 40
+  description_max_chars: 300
+  name_max_chars: 30          # the short name people give on the site
+  site_rate_limit_per_hour: 20  # site answers from one address per hour
+  cookie_days: 365            # one answer per idea per browser, remembered this long
+  max_published: 10           # ideas in one group post (a WhatsApp poll takes at most 12 options)
+
 member_events:
   enabled: true
   link_minutes: 60
@@ -491,6 +505,69 @@ copy:
     done_unpin: "הנעיצה בוטלה"
     failed: "הנעיצה לא הצליחה. ייתכן שלבוט אין הרשאה לנעוץ הודעות בקבוצה."
     auto_off: "(נעיצה אוטומטית כבויה)"
+  event_ideas:
+    # Interest check. Draft wording for Noam to approve. {n} = a number, {title} = the idea's title.
+    # Public page (/welcome#ideas)
+    section_title: "רעיונות שאנחנו שוקלים"
+    section_lead: "עוד לא אירועים, רק רעיונות. מה שיעניין מספיק אנשים יקרה."
+    interested_button: "מעניין אותי"
+    interested_done: "רשמנו אותך"
+    count: "{n} מתעניינים"
+    count_one: "מתעניין אחד"
+    count_zero: "עוד אין מתעניינים"
+    online: "אונליין"
+    name_title: "איך קוראים לך?"
+    name_hint: "שם קצר, כדי שנדע מי בעניין. השם לא מופיע באתר."
+    name_placeholder: "השם שלך"
+    name_submit: "שלחו"
+    name_cancel: "ביטול"
+    err_name: "צריך שם קצר, בלי קישורים"
+    err_rate: "יותר מדי ניסיונות. נסו שוב בעוד שעה"
+    err_closed: "הרעיון הזה כבר סגור"
+    err_generic: "משהו לא עבד. נסו שוב"
+    # Group posts (Telegram and WhatsApp, only when the operator publishes)
+    post_intro: "יש לנו כמה רעיונות לאירועים. מה מעניין אתכם? אפשר לבחור כמה."
+    post_line: "- {title}{details}"
+    post_detail: " · {text}"
+    post_link: "כל הרעיונות באתר: {url}"
+    tg_hint: "לחצו על מה שמעניין אתכם. לחיצה נוספת מבטלת."
+    tg_button: "🙋 {title}"
+    tg_button_count: "🙋 {title} · {n}"
+    tg_added: "רשמנו שזה מעניין אותך"
+    tg_removed: "הורדנו אותך מהרשימה"
+    tg_closed: "הרעיון הזה כבר סגור"
+    wa_poll_question: "מה מעניין אתכם? אפשר לבחור כמה"
+    # Events page (dashboard)
+    admin_title: "רעיונות לאירועים"
+    admin_lead: "רעיונות שעוד לא החלטת עליהם. הם מופיעים באתר עם כפתור מעניין אותי, ובקבוצות רק כשמפרסמים."
+    f_title: "מה הרעיון"
+    f_when: "מתי בערך (למשל סוף דצמבר)"
+    f_place_in: "פיזי"
+    f_place_online: "אונליין"
+    f_city: "עיר"
+    f_desc: "כמה מילים (לא חובה)"
+    f_link: "קישור (לא חובה)"
+    f_cover: "תמונה (לא חובה)"
+    add: "להוסיף רעיון"
+    added: "הרעיון נוסף"
+    err_title: "צריך לכתוב מה הרעיון"
+    close: "לסגור"
+    reopen: "לפתוח שוב"
+    closed_label: "סגור"
+    to_event: "להפוך לאירוע"
+    to_event_done: "פרטי הרעיון הועתקו לטופס האירוע למעלה"
+    publish: "לפרסם בקבוצות"
+    publish_real: "בקבוצות האמיתיות"
+    publish_test: "בקבוצות הבדיקה"
+    published: "פורסם"
+    publish_partial: "פורסם רק בחלק מהקבוצות"
+    publish_none: "אין רעיונות פתוחים לפרסם"
+    total: "{n} מתעניינים"
+    src_telegram: "טלגרם"
+    src_whatsapp: "וואטסאפ"
+    src_site: "אתר"
+    nobody: "עוד אף אחד"
+    unnamed: "בלי שם"
   community_page:
     # The public page /welcome (front door and events calendar in one). {month} = month name, {year} = year,
     # {day} = day name, {time} = HH:MM. DRAFT wording: every line here still needs Noam's own words.

@@ -107,6 +107,16 @@ class Database:
             "message_id TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, manual TEXT, expires_at TEXT, updated_at TEXT)",
             # Members the operator trusts: their events publish without waiting for approval.
             "CREATE TABLE IF NOT EXISTS event_trusted_creators (platform TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT, added_at TEXT NOT NULL, PRIMARY KEY (platform, user_id))",
+            # Interest check: event ideas the operator is only considering (bot/utils/event_ideas.py).
+            "CREATE TABLE IF NOT EXISTS event_ideas (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, "
+            "when_text TEXT, place_type TEXT NOT NULL DEFAULT 'in_person', city TEXT, description TEXT, cover_path TEXT, "
+            "link TEXT, status TEXT NOT NULL DEFAULT 'open', created_at TEXT, closed_at TEXT)",
+            # Who is interested, per source: telegram (user id), whatsapp (voter id), site (browser token).
+            "CREATE TABLE IF NOT EXISTS event_idea_interest (idea_id INTEGER NOT NULL, source TEXT NOT NULL, "
+            "person TEXT NOT NULL, name TEXT, created_at TEXT, PRIMARY KEY (idea_id, source, person))",
+            # Group posts of the ideas: ideas = JSON [[idea_id, poll option text], ...].
+            "CREATE TABLE IF NOT EXISTS event_idea_posts (id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL, "
+            "target TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT, poll_stanza TEXT, ideas TEXT NOT NULL, created_at TEXT)",
             "CREATE TABLE IF NOT EXISTS event_whatsapp_rsvps (event_id INTEGER NOT NULL, voter_id TEXT NOT NULL, status TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (event_id, voter_id))",
             "ALTER TABLE emoji_puzzle_rounds ADD COLUMN session_id INTEGER",
             "CREATE TABLE IF NOT EXISTS verified_forum_topics (topic_id INTEGER PRIMARY KEY, verified_name TEXT NOT NULL, category_key TEXT NOT NULL UNIQUE, verification_source TEXT NOT NULL, verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (topic_id) REFERENCES forum_topics(topic_id))",
@@ -1103,6 +1113,87 @@ class Database:
             claimed = cursor.rowcount > 0
         await self._db.commit()
         return claimed
+
+    # ── Event ideas (interest check) ──
+
+    async def create_event_idea(self, **fields) -> int:
+        fields = {**fields, "created_at": datetime.now(timezone.utc).isoformat()}
+        cols = ", ".join(fields)
+        async with self._db.execute(f"INSERT INTO event_ideas ({cols}) VALUES ({', '.join('?' for _ in fields)})",
+                                    tuple(fields.values())) as cursor:
+            idea_id = cursor.lastrowid
+        await self._db.commit()
+        return int(idea_id)
+
+    async def update_event_idea(self, idea_id: int, **fields) -> None:
+        if fields:
+            await self._db.execute(f"UPDATE event_ideas SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
+                                   (*fields.values(), idea_id))
+            await self._db.commit()
+
+    async def get_event_idea(self, idea_id: int) -> dict | None:
+        async with self._db.execute("SELECT * FROM event_ideas WHERE id = ?", (idea_id,)) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else None
+
+    async def list_event_ideas(self, status: str | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM event_ideas", ()
+        if status:
+            sql, args = sql + " WHERE status = ?", (status,)
+        async with self._db.execute(sql + " ORDER BY id", args) as cursor:
+            return [dict(r) for r in await cursor.fetchall()]
+
+    async def add_idea_interest(self, idea_id: int, source: str, person: str, name: str | None) -> bool:
+        """True when this is a new answer; the same person on the same platform counts once."""
+        async with self._db.execute(
+            "INSERT OR IGNORE INTO event_idea_interest (idea_id, source, person, name, created_at) VALUES (?, ?, ?, ?, ?)",
+            (idea_id, source, str(person), name, datetime.now(timezone.utc).isoformat()),
+        ) as cursor:
+            added = cursor.rowcount > 0
+        if not added and name:
+            await self._db.execute("UPDATE event_idea_interest SET name = ? WHERE idea_id = ? AND source = ? AND person = ?",
+                                   (name, idea_id, source, str(person)))
+        await self._db.commit()
+        return added
+
+    async def remove_idea_interest(self, idea_id: int, source: str, person: str) -> bool:
+        async with self._db.execute("DELETE FROM event_idea_interest WHERE idea_id = ? AND source = ? AND person = ?",
+                                    (idea_id, source, str(person))) as cursor:
+            removed = cursor.rowcount > 0
+        await self._db.commit()
+        return removed
+
+    async def list_idea_interest(self, idea_id: int | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM event_idea_interest", ()
+        if idea_id is not None:
+            sql, args = sql + " WHERE idea_id = ?", (idea_id,)
+        async with self._db.execute(sql + " ORDER BY created_at", args) as cursor:
+            return [dict(r) for r in await cursor.fetchall()]
+
+    async def idea_interest_counts(self) -> dict[int, int]:
+        async with self._db.execute("SELECT idea_id, COUNT(*) FROM event_idea_interest GROUP BY idea_id") as cursor:
+            return {int(r[0]): int(r[1]) for r in await cursor.fetchall()}
+
+    async def save_idea_post(self, *, platform: str, target: str, chat_id: str, message_id: str | None,
+                             poll_stanza: str | None, ideas: str) -> int:
+        async with self._db.execute(
+            "INSERT INTO event_idea_posts (platform, target, chat_id, message_id, poll_stanza, ideas, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (platform, target, str(chat_id), message_id, poll_stanza, ideas, datetime.now(timezone.utc).isoformat()),
+        ) as cursor:
+            post_id = cursor.lastrowid
+        await self._db.commit()
+        return int(post_id)
+
+    async def get_idea_post(self, *, poll_stanza: str | None = None, chat_id=None, message_id=None) -> dict | None:
+        if poll_stanza:
+            sql, args = "SELECT * FROM event_idea_posts WHERE poll_stanza = ? ORDER BY id DESC LIMIT 1", (poll_stanza,)
+        else:
+            sql = "SELECT * FROM event_idea_posts WHERE chat_id = ? AND message_id = ? ORDER BY id DESC LIMIT 1"
+            args = (str(chat_id), str(message_id))
+        async with self._db.execute(sql, args) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else None
 
     async def list_event_pins(self) -> dict[int, dict]:
         async with self._db.execute("SELECT * FROM event_pins") as cursor:

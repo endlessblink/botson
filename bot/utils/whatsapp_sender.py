@@ -258,13 +258,14 @@ async def send_image_data(chat_id: str, data: bytes, mime: str, filename: str, c
                                                    "data": base64.b64encode(data).decode("ascii")}})
 
 
-async def send_poll(chat_id: str, question: str, options: list[str]) -> str | None:
+async def send_poll(chat_id: str, question: str, options: list[str], *, multiple: bool = False) -> str | None:
+    """multiple=True lets people pick several answers (the event ideas poll)."""
     problem = poll_problem(question, options)
     if problem:
         raise ValueError(problem)
     return await _post(
         "/api/sendPoll",
-        {"chatId": chat_id, "poll": {"name": question, "options": options, "multipleAnswers": False}},
+        {"chatId": chat_id, "poll": {"name": question, "options": options, "multipleAnswers": bool(multiple)}},
     )
 
 

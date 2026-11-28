@@ -3233,6 +3233,8 @@ async def events_page(request: Request, db: Database = Depends(get_db)):
         "pins_copy": load_copy_block("event_pins", default={}),
         "pins_auto": bool((settings.get("event_pins") or {}).get("enabled", True)),
         "wa_pins": await db.list_event_wa_pins(),
+        "ideas": await __import__("bot.utils.event_ideas", fromlist=["summary"]).summary(db),
+        "ic": load_copy_block("event_ideas", default={}),
         "wa_pins_on": bool(((settings.get("event_pins") or {}).get("whatsapp") or {}).get("enabled", False)),
         "today_iso": local_now().date().isoformat(),
     })
@@ -3612,6 +3614,15 @@ async def whatsapp_event_vote(request: Request, db: Database = Depends(get_db)):
     voter = str(data.get("voter") or "").strip()
     if not stanza or not voter:
         raise HTTPException(status_code=400, detail="poll_id and voter are required")
+    idea_post = await db.get_idea_post(poll_stanza=stanza)
+    if idea_post:  # the event ideas poll (several answers allowed): `options` is the voter's whole choice
+        from bot.utils import event_ideas
+
+        raw = data.get("options")
+        options = raw if isinstance(raw, list) else ([data.get("option")] if data.get("option") else [])
+        name = str(data.get("name") or "").strip()[:60] or None
+        chosen = await event_ideas.whatsapp_vote(db, idea_post, voter, [str(o) for o in options], name)
+        return {"status": "ok", "ideas": chosen}
     event = await db.get_event_by_whatsapp_poll(stanza)
     if not event:
         raise HTTPException(status_code=404, detail="not an event poll")
@@ -3921,6 +3932,7 @@ async def community_page(request: Request, month: str | None = None, db: Databas
     headers = {} if indexable else dict(_NOINDEX)
     events = await cpage.public_events(db, now.date(), now)
     ctx = _community_context(now)
+    ctx.update(await _ideas_context(request, db))
     if month and ctx["page_url"]:
         ctx["page_url"] = f"{ctx['page_url']}/{year:04d}-{mon:02d}"
     return templates.TemplateResponse(request, name="public_community.html", headers=headers, context={
@@ -3928,6 +3940,71 @@ async def community_page(request: Request, month: str | None = None, db: Databas
         "day_letters": load_copy_block("events_calendar", default={}).get("day_letters") or [],
         "more_label": load_copy_block("events_calendar", default={}).get("more") or "",
     })
+
+
+async def _ideas_context(request: Request, db: Database) -> dict:
+    """The open event ideas for the public page: counts only, never names (bot/utils/event_ideas.py)."""
+    from bot.utils import event_ideas
+    from bot.utils.copy import load_copy_block
+
+    if not event_ideas.cfg().get("enabled", True):
+        return {"ideas": []}
+    answered = await event_ideas.answered_by_browser(db, request.cookies.get(event_ideas.COOKIE))
+    err_key, err_id = request.query_params.get("idea_err"), request.query_params.get("i")
+    error = ({"key": err_key, "id": int(err_id)}
+             if err_key in ("err_name", "err_rate", "err_closed") and str(err_id or "").isdigit() else None)
+    return {"ideas": await event_ideas.public_ideas(db, answered=answered), "idea_error": error,
+            "ic": load_copy_block("event_ideas", default={}) or {},
+            "idea_name_max": int(event_ideas.cfg().get("name_max_chars", 30))}
+
+
+def _client_address(request: Request) -> str:
+    forwarded = request.headers.get("cf-connecting-ip") or (request.headers.get("x-forwarded-for") or "").split(",")[0]
+    return forwarded.strip() or (request.client.host if request.client else "")
+
+
+@app.post("/welcome/ideas/{idea_id}/interest")
+async def community_idea_interest(idea_id: int, request: Request, db: Database = Depends(get_db)):
+    """Someone on the public page is interested in an idea. Body {name}. One answer per idea per
+    browser (a cookie), a rate limit per address, a short plain-text name. Answers with the count only."""
+    from fastapi.responses import JSONResponse
+
+    from bot.utils import event_ideas
+
+    if not event_ideas.cfg().get("enabled", True):
+        raise HTTPException(status_code=404)
+    # The page itself posts a plain form (it runs no scripts) and gets sent back to the idea; JSON gets JSON.
+    is_form = "application/json" not in (request.headers.get("content-type") or "")
+    try:
+        data = dict(await request.form()) if is_form else await request.json()
+    except Exception:
+        data = {}
+
+    def reply(body: dict, code: int = 200):
+        if is_form:
+            err = f"?idea_err={body['error']}&i={idea_id}" if body.get("error") else ""
+            return RedirectResponse(f"/welcome{err}#idea-{idea_id}", status_code=303, headers=_NOINDEX)
+        return JSONResponse(body, status_code=code, headers=_NOINDEX)
+
+    name = event_ideas.clean_name(data.get("name") if isinstance(data, dict) else None)
+    if not name:
+        return reply({"status": "error", "error": "err_name"}, 400)
+    token = request.cookies.get(event_ideas.COOKIE)
+    fresh = not event_ideas.valid_browser_token(token)
+    if fresh:
+        token = event_ideas.new_browser_token()
+    if not event_ideas.rate_ok(_client_address(request)):
+        return reply({"status": "error", "error": "err_rate"}, 429)
+    result = await event_ideas.answer_from_site(db, idea_id, token, name)
+    if result == "closed":
+        return reply({"status": "error", "error": "err_closed"}, 404)
+    n = (await db.idea_interest_counts()).get(idea_id, 0)
+    resp = reply({"status": result, "count": n, "count_text": event_ideas.count_text(n)})
+    if fresh:
+        days = int(event_ideas.cfg().get("cookie_days", 365))
+        resp.set_cookie(event_ideas.COOKIE, token, max_age=days * 86400, httponly=True, samesite="lax",
+                        secure=request.url.scheme == "https", path="/welcome")
+    return resp
 
 
 def _community_event_entry(ev: dict | None) -> dict:
@@ -4240,6 +4317,49 @@ async def delete_event(event_id: int, request: Request, db: Database = Depends(g
     except Exception:
         logger.warning("[events] pin check after deleting event %s failed", event_id, exc_info=True)
     return {"status": "ok"}
+
+
+@app.post("/api/event-ideas")
+async def event_idea_create(request: Request, db: Database = Depends(get_db)):
+    """Operator: add an event idea (interest check). Body: title, when_text, place_type, city, description, cover_path, link."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from bot.utils import event_ideas
+
+    fields, error = event_ideas.clean_idea(await request.json())
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    return {"status": "ok", "id": await db.create_event_idea(**fields)}
+
+
+@app.post("/api/event-ideas/{idea_id}/status")
+async def event_idea_status(idea_id: int, request: Request, db: Database = Depends(get_db)):
+    """Operator: close an idea ({"status": "closed"}) or open it again ({"status": "open"})."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    status = (await request.json()).get("status")
+    if status not in ("open", "closed") or not await db.get_event_idea(idea_id):
+        raise HTTPException(status_code=400 if status not in ("open", "closed") else 404)
+    from datetime import timezone as _tz
+
+    await db.update_event_idea(idea_id, status=status,
+                               closed_at=datetime.now(_tz.utc).isoformat() if status == "closed" else None)
+    return {"status": "ok"}
+
+
+@app.post("/api/event-ideas/publish")
+async def event_ideas_publish(request: Request, db: Database = Depends(get_db)):
+    """Operator: post the open ideas to the groups ({"mode": "real" | "test"}). Nothing is ever posted automatically."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from telegram import Bot
+
+    from bot.utils import event_ideas
+
+    mode = (await request.json()).get("mode")
+    if mode not in ("real", "test"):
+        raise HTTPException(status_code=400, detail="mode must be real or test")
+    return await event_ideas.publish(Bot(os.getenv("BOT_TOKEN", "")), db, mode)
 
 
 @app.post("/api/events/{event_id}/pin")
