@@ -121,6 +121,9 @@ class Database:
             "CREATE TABLE IF NOT EXISTS event_idea_interest (idea_id INTEGER NOT NULL, source TEXT NOT NULL, "
             "person TEXT NOT NULL, name TEXT, created_at TEXT, PRIMARY KEY (idea_id, source, person))",
             # Group posts of the ideas: ideas = JSON [[idea_id, poll option text], ...].
+            # An interest check the operator started in a private chat, waiting for his ideas or his answer.
+            "CREATE TABLE IF NOT EXISTS idea_chat_pending (platform TEXT NOT NULL, user_id TEXT NOT NULL, "
+            "stage TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (platform, user_id))",
             "CREATE TABLE IF NOT EXISTS event_idea_posts (id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL, "
             "target TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT, poll_stanza TEXT, ideas TEXT NOT NULL, created_at TEXT)",
             "CREATE TABLE IF NOT EXISTS event_whatsapp_rsvps (event_id INTEGER NOT NULL, voter_id TEXT NOT NULL, status TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (event_id, voter_id))",
@@ -1158,6 +1161,26 @@ class Database:
         return rows[0]
 
     # ── Event ideas (interest check) ──
+
+    async def set_idea_chat_pending(self, *, platform: str, user_id: str, stage: str, data: str, created_at: str) -> None:
+        await self._db.execute(
+            "INSERT OR REPLACE INTO idea_chat_pending (platform, user_id, stage, data, created_at) VALUES (?, ?, ?, ?, ?)",
+            (platform, str(user_id), stage, data, created_at))
+        await self._db.commit()
+
+    async def get_idea_chat_pending(self, *, platform: str, user_id: str) -> dict | None:
+        async with self._db.execute("SELECT * FROM idea_chat_pending WHERE platform = ? AND user_id = ?",
+                                    (platform, str(user_id))) as cursor:
+            row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def clear_idea_chat_pending(self, *, platform: str, user_id: str) -> bool:
+        """True when there was one to take (only the first of two answers at once wins)."""
+        async with self._db.execute("DELETE FROM idea_chat_pending WHERE platform = ? AND user_id = ?",
+                                    (platform, str(user_id))) as cursor:
+            taken = cursor.rowcount > 0
+        await self._db.commit()
+        return taken
 
     async def create_event_idea(self, **fields) -> int:
         fields = {**fields, "created_at": datetime.now(timezone.utc).isoformat()}

@@ -218,10 +218,10 @@ def section_url() -> str | None:
 
 def _lines(ideas: list[dict]) -> list[str]:
     out = []
-    for idea in ideas:
+    for n, idea in enumerate(ideas, 1):
         details = "".join(load_copy("event_ideas", "post_detail", text=t)
                           for t in (idea.get("when_text"), place_text(idea)) if t)
-        out.append(load_copy("event_ideas", "post_line", title=idea["title"], details=details))
+        out.append(load_copy("event_ideas", "post_line", n=n, title=idea["title"], details=details))
     return out
 
 
@@ -262,15 +262,17 @@ def poll_options(ideas: list[dict]) -> list[list]:
     return out
 
 
-async def publish(bot, db, mode: str | None) -> dict:
-    """Post the open ideas to the Telegram and WhatsApp groups of `mode` ('real' / 'test')."""
+async def publish(bot, db, mode: str | None, *, ideas: list[dict] | None = None) -> dict:
+    """Post the open ideas (or just `ideas`, e.g. the ones the operator wrote in a chat) to the
+    Telegram and WhatsApp groups of `mode` ('real' / 'test')."""
     import os
 
     from . import whatsapp_sender
     from .shared_events import stanza_of, targets_for
     from .topic_guard import safe_send
 
-    ideas = (await db.list_event_ideas("open"))[: min(_limit("max_published", 10), whatsapp_sender.POLL_MAX_OPTIONS)]
+    ideas = (ideas if ideas is not None else await db.list_event_ideas("open"))[
+        : min(_limit("max_published", 10), whatsapp_sender.POLL_MAX_OPTIONS)]
     if not ideas:
         return {"status": "none"}
     tg_target, wa_target = targets_for(mode)

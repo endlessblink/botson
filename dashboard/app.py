@@ -3894,6 +3894,30 @@ async def agent_event_text_result(job_id: str, request: Request):
     return await agent_event_picture_result(job_id, request)
 
 
+@app.post("/api/agent/idea-chat")
+async def agent_idea_chat(request: Request, db: Database = Depends(get_db)):
+    """The operator's private WhatsApp message, forwarded by Botty before anything else: an
+    interest check started in chat, his answer to its preview, or a request for its results.
+    {status: "not_ours"} means Botty carries on as before. Body: {chat_id, requester, operator, text}.
+    Agent-token only; Botty says who the operator is, and anyone else is refused.
+    """
+    if not _is_agent_api_request(request):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    from telegram import Bot
+
+    from bot.utils import idea_chat
+
+    data = await request.json()
+    chat_id = str(data.get("chat_id") or "")
+    requester = str(data.get("requester") or "").strip()
+    if not requester or not chat_id.endswith(("@c.us", "@lid")) or chat_id != requester:
+        raise HTTPException(status_code=403, detail="private WhatsApp chats only")
+    if data.get("operator") is not True:
+        raise HTTPException(status_code=403, detail="operator only")
+    return await idea_chat.handle(db, platform="whatsapp", user_id=requester, text=str(data.get("text") or ""),
+                                  bot_factory=lambda: Bot(os.getenv("BOT_TOKEN", "")))
+
+
 @app.post("/api/agent/trusted-link")
 async def agent_trusted_link(request: Request):
     """The operator asks Botty, in a private chat, where to add a member who publishes without

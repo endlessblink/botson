@@ -103,6 +103,30 @@ event_ideas:
   site_rate_limit_per_hour: 20  # site answers from one address per hour
   cookie_days: 365            # one answer per idea per browser, remembered this long
   max_published: 10           # ideas in one group post (a WhatsApp poll takes at most 12 options)
+  # The operator starts an interest check in a private chat (Telegram with Botson, WhatsApp
+  # with Botty): "סקר עניין: הליכה בגורדון ביום שישי, ערב משחקי קופסה, טיול לירושלים".
+  # Recognised by words, no AI: a start word alone, or a check word together with an interest word.
+  # The ideas follow a ':' or a dash, or come one per line under the first line.
+  chat:
+    enabled: true
+    expire_minutes: 30        # the preview waits this long for the answer, then it is gone
+    hint_max_words: 3         # a short unclear reply to the preview gets a reminder; longer messages pass by
+    word_prefixes: "ובלהשכ"    # one-letter prefixes a single word may carry ("לעניין", "בעניין")
+    start_words: ["סקר עניין", "בדיקת עניין", "סקר רעיונות", "רעיונות לאירועים"]
+    check_words: ["לבדוק", "בודק", "בודקת", "נבדוק", "לשאול", "לסקר", "סקר"]
+    interest_words: ["עניין", "מתעניין", "מתעניינים", "מי בא", "מי רוצה"]
+    # "Who is interested so far?" A results word alone, or an asking word with an interest word.
+    results_words: ["תוצאות הסקר", "תוצאות סקר", "מה יצא בסקר", "מי התעניין"]
+    results_ask_words: ["תוצאות", "מה יצא", "איך הולך"]
+    # The answer to the preview must be the whole reply, one of these.
+    answer_words:
+      test: ["בדיקה", "קבוצות בדיקה", "לבדיקה", "test"]
+      real: ["אמיתי", "קבוצות אמיתיות", "לקבוצות", "real"]
+      cancel: ["ביטול", "לבטל", "לא", "cancel"]
+    # "When" and "city" are taken out of an idea only when written plainly like this.
+    when_words: ["ביום ראשון", "ביום שני", "ביום שלישי", "ביום רביעי", "ביום חמישי", "ביום שישי", "בשבת", "בסופ״ש", "בסוף השבוע", "בשבוע הבא", "מחר", "בערב", "בבוקר"]
+    city_prefixes: [", ", " ב"]   # a city counts at the end of an idea after one of these
+    cities: ["תל אביב", "ירושלים", "חיפה", "באר שבע", "רמת גן", "גבעתיים", "הרצליה", "רעננה", "כפר סבא", "פתח תקווה", "ראשון לציון", "חולון", "בת ים", "נתניה", "רחובות", "מודיעין", "אשדוד", "יפו", "אונליין"]
 
 member_events:
   enabled: true
@@ -597,7 +621,7 @@ copy:
     err_generic: "משהו לא עבד. נסו שוב"
     # Group posts (Telegram and WhatsApp, only when the operator publishes)
     post_intro: "יש לנו כמה רעיונות לאירועים. מה מעניין אתכם? אפשר לבחור כמה."
-    post_line: "- {title}{details}"
+    post_line: "{n}. {title}{details}"
     post_detail: " · {text}"
     post_link: "כל הרעיונות באתר: {url}"
     tg_hint: "לחצו על מה שמעניין אתכם. לחיצה נוספת מבטלת."
@@ -607,6 +631,28 @@ copy:
     tg_removed: "הורדנו אותך מהרשימה"
     tg_closed: "הרעיון הזה כבר סגור"
     wa_poll_question: "מה מעניין אתכם? אפשר לבחור כמה"
+    # Interest check from a private chat with the operator. {where} = chat_where_test / chat_where_real.
+    chat_ask_ideas: "על אילו רעיונות לשאול? כתבו אותם בהודעה אחת, כל רעיון בשורה או עם פסיק ביניהם."
+    chat_no_ideas: "לא מצאתי רעיונות בהודעה, אז לא נשלח כלום. אפשר לכתוב שוב: סקר עניין: רעיון, רעיון."
+    chat_preview_intro: "ככה זה ייראה בקבוצות:"
+    chat_too_many: "נכנסים עד {n} רעיונות בסקר אחד, אז {dropped} האחרונים לא נכנסו."
+    chat_where: "לאן לשלוח? כתבו בדיקה (לקבוצות הבדיקה), אמיתי (לקבוצות האמיתיות) או ביטול."
+    chat_answer_hint: "צריך רק מילה אחת: בדיקה, אמיתי או ביטול."
+    chat_button_test: "🧪 לקבוצות הבדיקה"
+    chat_button_real: "🟢 לקבוצות האמיתיות"
+    chat_button_cancel: "ביטול"
+    chat_cancelled: "בוטל, לא נשלח כלום."
+    chat_expired: "עבר יותר מדי זמן, אז הסקר הזה לא נשלח. אפשר לכתוב אותו שוב."
+    chat_where_test: "לקבוצות הבדיקה"
+    chat_where_real: "לקבוצות האמיתיות"
+    chat_published: "נשלח {where}: {n} רעיונות. אפשר לראות מי מתעניין כאן:"
+    chat_published_partial: "נשלח {where} רק בחלק מהקבוצות ({n} רעיונות). בדשבורד רואים איפה זה נתקע:"
+    chat_publish_failed: "לא הצלחתי לשלוח את הסקר. הרעיונות נשמרו בדשבורד, ואפשר לפרסם משם."
+    chat_results_intro: "מי מתעניין עד עכשיו:"
+    chat_results_line: "{n}. {title}{details}: {total} · {names}"
+    chat_results_nobody: "עוד אף אחד"
+    chat_results_none: "אין כרגע רעיונות פתוחים."
+    chat_results_link: "{url}"
     # Events page (dashboard)
     admin_title: "רעיונות לאירועים"
     admin_lead: "רעיונות שעוד לא החלטת עליהם. הם מופיעים באתר עם כפתור מעניין אותי, ובקבוצות רק כשמפרסמים."

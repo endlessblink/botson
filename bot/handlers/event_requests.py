@@ -18,6 +18,7 @@ from ..utils.config import ADMIN_IDS, GROUP_ID, TEST_GROUP_ID
 from ..utils.copy import load_copy
 from ..utils.helpers import get_display_name
 from ..utils.shared_events import apply_mode_command, approve_request, asks_for_event, asks_for_trusted_link, trusted_link_reply, create_request_link, is_trusted, member_cfg, reject_request, trust_requester
+from ..utils import idea_chat
 from ..utils.topic_guard import UnverifiedTopicError, safe_send
 from ..utils.calendar_share import asks_for_calendar
 from .community_replies import _is_addressed_to_bot
@@ -33,6 +34,14 @@ async def handle_event_request(update: Update, context: ContextTypes.DEFAULT_TYP
     if chat.type == "private":
         # Anyone may ask for a form in a private chat; only the operator and trusted
         # co-admins may flip the live/test switch there.
+        if user.id in ADMIN_IDS:
+            # An interest check started in this chat, or its results. Before everything else here.
+            r = await idea_chat.handle(db, platform="telegram", user_id=str(user.id), text=message.text or "",
+                                       bot_factory=lambda: context.bot)
+            if r.get("status") == "reply":
+                await message.reply_text(r["text"], reply_markup=_idea_chat_markup(r.get("buttons")),
+                                         disable_web_page_preview=True)
+                return
         if user.id in ADMIN_IDS and asks_for_trusted_link(message.text):
             reply = trusted_link_reply()
             if reply:
@@ -127,6 +136,33 @@ async def handle_decision(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             logger.warning("event_requests: could not update the admin message: %s", e)
 
 
+def _idea_chat_markup(buttons):
+    if not buttons:
+        return None
+    return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"ideachat_{answer}")]
+                                 for label, answer in buttons])
+
+
+async def handle_idea_chat_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The operator's answer to his own interest-check preview (only his own question counts)."""
+    query = update.callback_query
+    if not query or not query.data or not update.effective_user:
+        return
+    user = update.effective_user
+    if user.id not in ADMIN_IDS or not query.message or query.message.chat.type != "private":
+        await query.answer()
+        return
+    await query.answer()
+    text = await idea_chat.answer_button(context.bot_data["db"], platform="telegram", user_id=str(user.id),
+                                         mode=query.data.split("_", 1)[1], bot_factory=lambda: context.bot)
+    try:
+        await query.edit_message_reply_markup(reply_markup=None)
+    except Exception:
+        logger.debug("event_requests: could not clear the preview buttons", exc_info=True)
+    await query.message.reply_text(text, disable_web_page_preview=True)
+
+
 def register(app) -> None:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_event_request), group=7)
     app.add_handler(CallbackQueryHandler(handle_decision, pattern=r"^evreq_(ok|no)_\d+(_(real|test|trust))?$"))
+    app.add_handler(CallbackQueryHandler(handle_idea_chat_button, pattern=r"^ideachat_(test|real|cancel)$"))
