@@ -226,6 +226,24 @@
         <h2 class="text-sm font-medium text-[#fafafa]">{{ ic.admin_title }}</h2>
         <p class="text-xs text-[#a1a1aa] mt-1">{{ ic.admin_lead }}</p>
     </div>
+    {% if idea_checks %}
+    <div id="idea-checks" class="px-5 py-3 border-b border-[#1f1f1f]">
+        <p class="text-xs text-[#a1a1aa] mb-2">{{ ic.page_scheduled_title }}</p>
+        {% for c in idea_checks %}
+        <div class="py-2 text-sm border-b border-[#1f1f1f] last:border-0">
+            <div class="flex items-center justify-between gap-3">
+                <span class="text-[#fafafa]">⏰ {{ c.when }} · {{ ic['chat_where_' ~ (c.mode or 'test')] }}{% if c.held %} · <span class="text-amber-300">{{ ic.page_scheduled_held }}</span>{% endif %}</span>
+                <button onclick="cancelIdeaCheck({{ c.id }})" class="text-xs text-red-400 hover:text-red-300">{{ ic.page_scheduled_cancel }}</button>
+            </div>
+            <textarea id="check-ideas-{{ c.id }}" rows="3" placeholder="{{ ic.page_scheduled_ideas }}" class="w-full mt-2 bg-transparent border border-[#272727] rounded-md px-3 py-2 text-sm text-[#fafafa]">{{ c.lines }}</textarea>
+            <div class="flex items-center gap-2 mt-2">
+                <input type="datetime-local" id="check-at-{{ c.id }}" value="{{ c.local }}" class="bg-[#0a0a0a] border border-[#272727] rounded-md h-9 px-2 text-sm text-[#fafafa]" dir="ltr">
+                <button onclick="saveIdeaCheck({{ c.id }})" class="bg-emerald-600 hover:bg-emerald-500 text-white h-9 px-3 rounded-md text-xs font-medium">{{ ic.page_scheduled_save }}</button>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
     <div class="px-5 py-4 grid grid-cols-1 md:grid-cols-2 gap-3 border-b border-[#1f1f1f]">
         <input type="text" id="idea-title" placeholder="{{ ic.f_title }}" class="md:col-span-2 bg-transparent border border-[#272727] rounded-md h-9 px-3 text-sm text-[#fafafa] placeholder:text-[#71717a] focus:outline-none focus:ring-1 focus:ring-[#d4d4d8]">
         <input type="text" id="idea-when" placeholder="{{ ic.f_when }}" class="bg-transparent border border-[#272727] rounded-md h-9 px-3 text-sm text-[#fafafa] placeholder:text-[#71717a] focus:outline-none focus:ring-1 focus:ring-[#d4d4d8]">
@@ -981,6 +999,22 @@ async function addIdea() {
 async function setIdeaStatus(id, status) {
     try { await apiCall('/api/event-ideas/' + id + '/status', {status: status}); location.reload(); }
     catch (e) { showToast(e.message, 'error'); }
+}
+async function saveIdeaCheck(id) {
+    try {
+        await apiCall('/api/event-ideas/scheduled/' + id, {
+            ideas: document.getElementById('check-ideas-' + id).value,
+            at: document.getElementById('check-at-' + id).value,
+        });
+        showToast(IDEAS_COPY.page_scheduled_saved);
+        setTimeout(function () { location.reload(); }, 600);
+    } catch (e) { showToast(e.message, 'error'); }
+}
+async function cancelIdeaCheck(id) {
+    try {
+        await apiCall('/api/event-ideas/scheduled/' + id + '/cancel', {});
+        location.reload();
+    } catch (e) { showToast(e.message, 'error'); }
 }
 async function publishIdeas(mode) {
     try {

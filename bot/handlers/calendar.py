@@ -904,6 +904,13 @@ async def check_and_send_due_messages(context: ContextTypes.DEFAULT_TYPE):
                 fresh_msg = await db.get_scheduled_message(int(msg["id"]))
             msg = fresh_msg
 
+        if msg.get("message_type") == "idea_check":
+            # An interest check the operator scheduled in chat: its own publish path, once only.
+            from ..utils import idea_schedule
+
+            await idea_schedule.run(context.bot, db, msg, now)
+            continue
+
         if should_skip_scheduled_message(msg.get("scheduled_date", ""), msg.get("created_by")):
             logger.info(
                 "Skipping auto scheduled message %s on blackout date %s",

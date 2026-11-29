@@ -3238,6 +3238,7 @@ async def events_page(request: Request, db: Database = Depends(get_db)):
         "wa_pins": await db.list_event_wa_pins(),
         "ideas": await __import__("bot.utils.event_ideas", fromlist=["summary"]).summary(db),
         "ic": load_copy_block("event_ideas", default={}),
+        "idea_checks": await __import__("bot.utils.idea_schedule", fromlist=["pending"]).pending(db),
         "wa_pins_on": bool(((settings.get("event_pins") or {}).get("whatsapp") or {}).get("enabled", False)),
         "today_iso": local_now().date().isoformat(),
     })
@@ -4485,6 +4486,46 @@ async def event_idea_status(idea_id: int, request: Request, db: Database = Depen
 
     await db.update_event_idea(idea_id, status=status,
                                closed_at=datetime.now(_tz.utc).isoformat() if status == "closed" else None)
+    return {"status": "ok"}
+
+
+@app.post("/api/event-ideas/scheduled/{row_id}")
+async def event_ideas_scheduled_save(row_id: int, request: Request, db: Database = Depends(get_db)):
+    """Operator: new ideas / time for a scheduled check ({"ideas": one per line, "at": "YYYY-MM-DDTHH:MM"}).
+    Saving is his approval (he is logged in); a check held after a chat fix is scheduled again."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    import json as _json
+    from datetime import datetime as _dt
+
+    from bot.utils import idea_chat, idea_schedule
+    from bot.utils.copy import load_copy
+
+    body = await request.json()
+    ideas = idea_chat.split_ideas(str(body.get("ideas") or ""))[: idea_chat._max()]
+    row = await db.get_scheduled_message(row_id)
+    try:
+        at = _dt.fromisoformat(str(body.get("at") or "")).replace(tzinfo=idea_schedule.IL)
+    except ValueError:
+        at = None
+    checked = idea_schedule._check(at, idea_chat._now(), idea_schedule.cfg()) if at else {"error": "x"}
+    if not ideas or "error" in checked:
+        raise HTTPException(status_code=400, detail=load_copy("event_ideas", "page_scheduled_err"))
+    mode = (_json.loads((row or {}).get("poll_options") or "{}")).get("mode") or "test"
+    if not await idea_schedule.update(db, row_id, ideas=ideas, mode=mode, at=checked["at"]):
+        raise HTTPException(status_code=404, detail="no scheduled check with that id")
+    return {"status": "ok"}
+
+
+@app.post("/api/event-ideas/scheduled/{row_id}/cancel")
+async def event_ideas_scheduled_cancel(row_id: int, request: Request, db: Database = Depends(get_db)):
+    """Operator: cancel an interest check scheduled in chat, before it goes out."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from bot.utils import idea_schedule
+
+    if not await idea_schedule.cancel(db, row_id):
+        raise HTTPException(status_code=404, detail="no scheduled check with that id")
     return {"status": "ok"}
 
 

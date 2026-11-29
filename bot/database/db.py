@@ -1791,6 +1791,13 @@ class Database:
             rows = await cursor.fetchall()
             return [dict(r) for r in rows]
 
+    async def list_scheduled_by_type(self, message_type: str) -> list[dict]:
+        async with self._db.execute(
+            "SELECT * FROM scheduled_messages WHERE message_type = ? ORDER BY scheduled_date, scheduled_time",
+            (message_type,),
+        ) as cursor:
+            return [dict(r) for r in await cursor.fetchall()]
+
     async def get_scheduled_message(self, msg_id: int) -> dict | None:
         """Return the current scheduled_messages row by id."""
         async with self._db.execute(

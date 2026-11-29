@@ -22,7 +22,7 @@ from .event_ideas import clean_idea, place_text
 logger = logging.getLogger(__name__)
 
 MODES = ("test", "real")
-_SEPARATOR = re.compile(r"[:\-–—]")
+_SEPARATOR = re.compile(r":|\s[-–—]\s")  # a dash only with spaces, so "ב-12" stays a time
 _BULLET = re.compile(r"^\s*(?:\d{1,2}\s*[.)\-]|[-*•·])\s*")
 _DATE = re.compile(r"(?<!\d)\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?(?!\d)")
 NOT_OURS = {"status": "not_ours"}
@@ -69,14 +69,37 @@ def asks_for_results(text: str | None) -> bool:
 
 def answer_of(text: str | None) -> str | None:
     """'test' / 'real' / 'cancel' when the whole reply is one of the configured answer words."""
+    key, rest = answer_and_rest(text)
+    return key if key and not rest else None
+
+
+def answer_and_rest(text: str | None) -> tuple[str | None, str]:
+    """The answer word the reply starts with, and what follows it (a time, e.g. "אמיתי מחר ב12")."""
     reply = re.sub(r"[\s.!?,]+", " ", str(text or "")).strip().lower()
-    for key, words in (chat_cfg().get("answer_words") or {}).items():
-        if any(reply == str(w).strip().lower() for w in words or []):
-            return key
-    return None
+    pairs = [(str(w).strip().lower(), key) for key, words in (chat_cfg().get("answer_words") or {}).items()
+             for w in words or [] if str(w).strip()]
+    for word, key in sorted(pairs, key=lambda p: -len(p[0])):
+        if reply == word or reply.startswith(word + " "):
+            return key, reply[len(word):].strip()
+    return None, ""
+
+
+def asks_for_scheduled(text: str | None) -> bool:
+    return _has(str(text or "").lower(), (chat_cfg().get("schedule") or {}).get("list_words"))
+
+
+def asks_to_cancel_scheduled(text: str | None) -> bool:
+    return _has(str(text or "").lower(), (chat_cfg().get("schedule") or {}).get("cancel_words"))
 
 
 # ── splitting the ideas ──
+
+def _request_head(text: str) -> str:
+    """The request itself, without the ideas: where a time to send it may be written."""
+    first = str(text or "").strip().partition("\n")[0]
+    m = _SEPARATOR.search(first)
+    return first[: m.start()] if m else first
+
 
 def _ideas_part(text: str) -> str:
     """What follows the request: after the first ':' or dash, or the lines after the first."""
@@ -130,6 +153,63 @@ def ideas_in_request(text: str) -> list[dict]:
     return split_ideas(_ideas_part(text))
 
 
+# ── fixing a preview or a scheduled check ──
+
+def _starts(low: str, words) -> str | None:
+    """What follows the first configured word the message starts with (None when none does)."""
+    for w in sorted((str(w).lower() for w in words or [] if str(w).strip()), key=len, reverse=True):
+        if low == w or low.startswith(w):
+            return low[len(w):].strip(" :-")
+    return None
+
+
+def edit(text: str, ideas: list[dict], at: datetime | None) -> tuple[str, list[dict], datetime | None] | None:
+    """("ok", ideas, at) after one fix, ("bad", ...) when a fix word was there but the rest made no
+    sense, or None when the message is not a fix. Words from config, never a guess."""
+    from . import idea_schedule
+
+    c = chat_cfg().get("edit") or {}
+    raw = " ".join(str(text or "").split())
+    low = raw.lower()
+    bad = ("bad", ideas, at)
+    if (rest := _starts(low, c.get("time_words"))) is not None:
+        rest = f"{c.get('bare_hour_prefix', '')}{rest}" if rest[:1].isdigit() and ":" not in rest[:3] else rest
+        when = idea_schedule.parse(rest, _now(), keep_day=at.date() if at else None)
+        if not when or "error" in when:
+            return ("bad_time", ideas, at) if when else bad
+        return "ok", ideas, when["at"]
+    if (rest := _starts(low, c.get("remove_words"))) is not None:
+        numbers = {int(n) for n in re.findall(r"\d{1,2}", rest)}
+        if not numbers or any(n < 1 or n > len(ideas) for n in numbers):
+            return bad
+        kept = [i for n, i in enumerate(ideas, 1) if n not in numbers]
+        return ("empty", ideas, at) if not kept else ("ok", kept, at)
+    if (rest := _starts(raw, c.get("add_words"))) is not None:
+        new = [i for i in split_ideas(rest) if i["title"] not in {x["title"] for x in ideas}]
+        return ("ok", ideas + new, at) if new else bad
+    if (rest := _starts(raw, c.get("replace_all_words"))) is not None:
+        new = split_ideas(rest)
+        return ("ok", new, at) if new else bad
+    instead = "|".join(re.escape(str(w)) for w in c.get("instead_words") or [])
+    if instead and (m := re.match(rf"^(\d{{1,2}})\s*(?:{instead})\s*:?\s*(.*)$", raw)):
+        n, new = int(m[1]), split_ideas(m[2])
+        if not 1 <= n <= len(ideas) or len(new) != 1:
+            return bad
+        return "ok", [new[0] if k == n else i for k, i in enumerate(ideas, 1)], at
+    return None
+
+
+def edit_reply(kind: str, ideas: list[dict], at: datetime | None, *, again: bool = False) -> dict:
+    if kind == "bad_time":
+        return {"status": "reply", "text": load_copy("event_ideas", "chat_when_past")}
+    if kind != "ok":
+        return {"status": "reply", "text": load_copy("event_ideas", "chat_edit_empty" if kind == "empty" else "chat_edit_help")}
+    text = preview(ideas[: _max()], max(0, len(ideas) - _max()), at)
+    if again:
+        text = load_copy("event_ideas", "chat_edit_reapprove") + "\n\n" + text
+    return {"status": "reply", "text": text, "buttons": buttons()}
+
+
 # ── the preview and the answer ──
 
 def _max() -> int:
@@ -139,13 +219,16 @@ def _max() -> int:
     return min(_limit("max_published", 10), POLL_MAX_OPTIONS)
 
 
-def preview(ideas: list[dict], dropped: int = 0) -> str:
-    """Exactly the group post (the same builder the publish uses), then the question."""
+def preview(ideas: list[dict], dropped: int = 0, at: datetime | None = None) -> str:
+    """Exactly the group post (the same builder the publish uses), when it goes out, then the question."""
     from .event_ideas import post_text
+    from .idea_schedule import when_text
 
     parts = [load_copy("event_ideas", "chat_preview_intro"), "", post_text(ideas)]
     if dropped:
         parts += ["", load_copy("event_ideas", "chat_too_many", n=_max(), dropped=dropped)]
+    parts += ["", load_copy("event_ideas", "chat_when_line", when=when_text(at)) if at
+              else load_copy("event_ideas", "chat_when_now")]
     parts += ["", load_copy("event_ideas", "chat_where")]
     return "\n".join(parts)
 
@@ -212,10 +295,12 @@ async def _publish(bot, db, ideas: list[dict], mode: str) -> str:
 async def handle(db, *, platform: str, user_id: str, text: str, bot_factory) -> dict:
     """The caller has checked this is the operator, in a private chat. Returns NOT_OURS (carry on as
     before) or {"status": "reply", "text", "buttons"?}. bot_factory() gives the Telegram bot to post with."""
+    from . import idea_schedule
+
     if not chat_cfg().get("enabled", True):
         return NOT_OURS
     row = await db.get_idea_chat_pending(platform=platform, user_id=user_id)
-    answer = answer_of(text)
+    answer, rest = answer_and_rest(text)
     if row and not _fresh(row):
         await db.clear_idea_chat_pending(platform=platform, user_id=user_id)
         if answer:
@@ -224,40 +309,146 @@ async def handle(db, *, platform: str, user_id: str, text: str, bot_factory) -> 
     if row and row["stage"] == "confirm" and not answer and asks_to_start(text):
         row = None  # a new request replaces the waiting preview
     if row and row["stage"] == "confirm":
-        if answer == "cancel":
+        data = json.loads(row["data"])
+        row_id = data.get("row_id")
+        current = datetime.fromisoformat(data["at"]) if data.get("at") else None
+        if not answer and (fixed := edit(text, data["ideas"], current)):
+            kind, ideas, at = fixed
+            if kind == "ok":
+                await _offer(db, platform, user_id, ideas, at=at, row_id=row_id)
+            return edit_reply(kind, ideas, at, again=bool(row_id))
+        when = idea_schedule.parse(rest, _now()) if answer and rest else None
+        if answer and rest and not when:
+            answer = None  # "לא יודע עדיין" is not "cancel"
+        if not answer and len(str(text or "").split()) <= int(chat_cfg().get("time_reply_max_words", 6)):
+            when = idea_schedule.parse(text, _now(), keep_day=current.date() if current else None)
+        if when and "error" in when:
+            return {"status": "reply", "text": idea_schedule.error_text(when)}
+        if answer == "cancel" and not rest:
             await db.clear_idea_chat_pending(platform=platform, user_id=user_id)
+            if row_id:
+                await idea_schedule.cancel(db, row_id)
             return {"status": "reply", "text": load_copy("event_ideas", "chat_cancelled")}
         if answer in MODES:
             # Taken off first, so a second tap or a repeated message never posts twice.
             if not await db.clear_idea_chat_pending(platform=platform, user_id=user_id):
                 return NOT_OURS
-            ideas = json.loads(row["data"])["ideas"]
-            return {"status": "reply", "text": await _publish(bot_factory(), db, ideas, answer)}
+            at = when["at"] if when else current
+            if at and at <= _now():
+                return {"status": "reply", "text": load_copy("event_ideas", "chat_when_past")}
+            if not at:
+                return {"status": "reply", "text": await _publish(bot_factory(), db, data["ideas"], answer)}
+            if row_id:  # a fixed check that was approved before: approved again, with the new content
+                if not await idea_schedule.update(db, row_id, ideas=data["ideas"], mode=answer, at=at):
+                    return {"status": "reply", "text": load_copy("event_ideas", "chat_expired")}
+            else:
+                await idea_schedule.schedule(db, ideas=data["ideas"], mode=answer, at=at, platform=platform,
+                                             user_id=user_id)
+            return {"status": "reply", "text": load_copy(
+                "event_ideas", "chat_scheduled", n=len(data["ideas"]), when=idea_schedule.when_text(at),
+                where=load_copy("event_ideas", f"chat_where_{answer}"))}
+        if when and not answer:  # just a time: the same preview, now with when it goes out
+            return await _offer(db, platform, user_id, data["ideas"], at=when["at"], row_id=row_id)
         if len(str(text or "").split()) <= int(chat_cfg().get("hint_max_words", 3)):
             return {"status": "reply", "text": load_copy("event_ideas", "chat_answer_hint"), "buttons": buttons()}
         return NOT_OURS  # a real message about something else; the question keeps waiting
     if row and row["stage"] == "ideas":
         await db.clear_idea_chat_pending(platform=platform, user_id=user_id)
-        return await _offer(db, platform, user_id, split_ideas(text))
+        data = json.loads(row["data"] or "{}")
+        at = datetime.fromisoformat(data["at"]) if data.get("at") else None
+        return await _offer(db, platform, user_id, split_ideas(text), at=at)
+    fixed = await _edit_scheduled(db, platform, user_id, text)
+    if fixed:
+        return fixed
+    if asks_to_cancel_scheduled(text):
+        return {"status": "reply", "text": await _cancel_scheduled(db, text)}
+    if asks_for_scheduled(text):
+        return {"status": "reply", "text": await _list_scheduled(db)}
     if asks_for_results(text) and not asks_to_start(text):
         return {"status": "reply", "text": await results_text(db)}
     if not asks_to_start(text):
         return NOT_OURS
+    when = idea_schedule.parse(_request_head(text), _now())
+    if when and "error" in when:
+        return {"status": "reply", "text": idea_schedule.error_text(when)}
+    at = when["at"] if when else None
     ideas = ideas_in_request(text)
     if not ideas:
-        await db.set_idea_chat_pending(platform=platform, user_id=user_id, stage="ideas", data="{}",
+        await db.set_idea_chat_pending(platform=platform, user_id=user_id, stage="ideas",
+                                       data=json.dumps({"at": at.isoformat() if at else None}),
                                        created_at=_now().isoformat())
         return {"status": "reply", "text": load_copy("event_ideas", "chat_ask_ideas")}
-    return await _offer(db, platform, user_id, ideas)
+    return await _offer(db, platform, user_id, ideas, at=at)
 
 
-async def _offer(db, platform: str, user_id: str, ideas: list[dict]) -> dict:
+async def _edit_scheduled(db, platform: str, user_id: str, text: str) -> dict | None:
+    """A fix to a check he already approved: it is held back and shown again for a new approval."""
+    from . import idea_schedule
+
+    rows = await idea_schedule.pending(db)
+    if len(rows) != 1:
+        if edit(text, [{}] * 9, None) is None:
+            return None
+        if rows:
+            return {"status": "reply", "text": await _list_scheduled(db)}
+        if await idea_schedule.recently_sent(db, _now()):
+            return {"status": "reply", "text": load_copy("event_ideas", "chat_edit_after_sent")}
+        return None
+    row = rows[0]
+    fixed = edit(text, row["ideas"], row["at"])
+    if not fixed:
+        return None
+    kind, ideas, at = fixed
+    if kind != "ok":
+        return edit_reply(kind, ideas, at)
+    await idea_schedule.hold(db, row["id"])  # nothing goes out with the old content, or unapproved
+    await _offer(db, platform, user_id, ideas, at=at, row_id=row["id"])
+    return edit_reply(kind, ideas, at, again=True)
+
+
+async def _offer(db, platform: str, user_id: str, ideas: list[dict], at: datetime | None = None,
+                 row_id: int | None = None) -> dict:
     if not ideas:  # asked once already: no second round
         return {"status": "reply", "text": load_copy("event_ideas", "chat_no_ideas")}
     keep, dropped = ideas[: _max()], max(0, len(ideas) - _max())
     await db.set_idea_chat_pending(platform=platform, user_id=user_id, stage="confirm",
-                                   data=json.dumps({"ideas": keep}, ensure_ascii=False), created_at=_now().isoformat())
-    return {"status": "reply", "text": preview(keep, dropped), "buttons": buttons()}
+                                   data=json.dumps({"ideas": keep, "at": at.isoformat() if at else None,
+                                                    "row_id": row_id}, ensure_ascii=False),
+                                   created_at=_now().isoformat())
+    return {"status": "reply", "text": preview(keep, dropped, at), "buttons": buttons()}
+
+
+async def _list_scheduled(db) -> str:
+    from .idea_schedule import pending
+
+    rows = await pending(db)
+    if not rows:
+        return load_copy("event_ideas", "chat_scheduled_none")
+    lines = [load_copy("event_ideas", "chat_scheduled_intro")]
+    for n, r in enumerate(rows, 1):
+        lines.append(load_copy("event_ideas", "chat_scheduled_line", n=n, when=r["when"],
+                               where=load_copy("event_ideas", f"chat_where_{r['mode'] or 'test'}"),
+                               titles=", ".join(r["titles"])))
+    lines.append(load_copy("event_ideas", "chat_scheduled_cancel_hint"))
+    return "\n".join(lines)
+
+
+async def _cancel_scheduled(db, text: str) -> str:
+    """Cancel the only scheduled check, or the one whose number is in the message."""
+    from .idea_schedule import cancel, pending
+
+    rows = await pending(db)
+    if not rows:
+        return load_copy("event_ideas", "chat_scheduled_none")
+    m = re.search(r"(?<!\d)(\d{1,2})(?!\d)", str(text or ""))
+    if m and 1 <= int(m[1]) <= len(rows):
+        row = rows[int(m[1]) - 1]
+    elif len(rows) == 1:
+        row = rows[0]
+    else:
+        return await _list_scheduled(db)
+    await cancel(db, row["id"])
+    return load_copy("event_ideas", "chat_scheduled_cancelled", when=row["when"])
 
 
 async def answer_button(db, *, platform: str, user_id: str, mode: str, bot_factory) -> str:

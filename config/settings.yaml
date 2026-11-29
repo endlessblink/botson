@@ -123,6 +123,32 @@ event_ideas:
       test: ["בדיקה", "קבוצות בדיקה", "לבדיקה", "test"]
       real: ["אמיתי", "קבוצות אמיתיות", "לקבוצות", "real"]
       cancel: ["ביטול", "לבטל", "לא", "cancel"]
+    # Fixing the preview, or a check already scheduled (it then waits for approval again).
+    # The message must start with one of these. Numbers are the ideas' numbers in the preview.
+    edit:
+      time_words: ["תשנה ל", "שנה ל", "תעביר ל", "להעביר ל", "לשנות ל", "תזיז ל"]
+      bare_hour_prefix: "ב"    # "תשנה ל-14" is read as "ב14"
+      remove_words: ["תוריד את", "תוריד", "תמחק את", "תמחק", "להוריד את", "להוריד", "בלי רעיון"]
+      add_words: ["תוסיף:", "להוסיף:", "תוסיף רעיון", "להוסיף רעיון", "עוד רעיון:"]
+      replace_all_words: ["רשימה חדשה:", "הרשימה החדשה:", "במקום הכל:", "במקום כולם:"]
+      instead_words: ["במקום"]  # "3 במקום: טיול לצפון"
+    time_reply_max_words: 6   # while the preview waits, a reply this short may be just a time
+    # Sending it later: "סקר עניין מחר ב12: ..." or the answer "אמיתי ביום שישי ב-10:00", or a time
+    # on its own while the preview waits. Israel time, read by these rules (no AI).
+    schedule:
+      min_minutes_ahead: 2     # sooner than this counts as already passed
+      max_days_ahead: 14
+      late_minutes: 30         # the bot was down longer than this past the time: not sent, he is told
+      day_offsets: {"היום": 0, "הערב": 0, "מחר": 1, "מחרתיים": 2}
+      weekdays: {"ראשון": 6, "שני": 0, "שלישי": 1, "רביעי": 2, "חמישי": 3, "שישי": 4, "שבת": 5}   # Python weekday numbers
+      weekday_prefixes: ["ביום ", "יום ", "ב"]
+      hour_prefixes: ["בשעה ", "ב-", "ב", "שעה "]
+      in_words: ["בעוד", "עוד"]
+      fixed_spans: {"שעתיים": 120, "שעה": 60, "חצי שעה": 30, "רבע שעה": 15}   # minutes
+      units: {"שעות": 60, "דקות": 1, "דק": 1}                                      # minutes per unit
+      after_sent_hours: 48     # a fix this soon after it went out gets "a poll can't be changed"
+      list_words: ["מה מתוזמן", "מתוזמנים", "סקרים מתוזמנים", "התזמונים"]
+      cancel_words: ["לבטל את הסקר", "בטל את הסקר", "לבטל תזמון", "ביטול תזמון", "בטל תזמון"]
     # "When" and "city" are taken out of an idea only when written plainly like this.
     when_words: ["ביום ראשון", "ביום שני", "ביום שלישי", "ביום רביעי", "ביום חמישי", "ביום שישי", "בשבת", "בסופ״ש", "בסוף השבוע", "בשבוע הבא", "מחר", "בערב", "בבוקר"]
     city_prefixes: [", ", " ב"]   # a city counts at the end of an idea after one of these
@@ -653,6 +679,34 @@ copy:
     chat_results_nobody: "עוד אף אחד"
     chat_results_none: "אין כרגע רעיונות פתוחים."
     chat_results_link: "{url}"
+    # Sending later. {when} = chat_when_format.
+    chat_when_format: "יום {day}, {date} בשעה {time}"
+    chat_when_line: "⏰ יישלח ב{when}."
+    chat_when_now: "יישלח מיד אחרי שתבחרו. אפשר גם לכתוב מתי, למשל: אמיתי מחר ב12."
+    chat_when_past: "הזמן הזה כבר עבר. כתבו זמן אחר, למשל מחר ב12."
+    chat_when_too_far: "זה רחוק מדי. אפשר לתזמן עד {days} ימים קדימה."
+    chat_when_need_hour: "חסרה שעה. למשל: מחר ב12."
+    chat_when_bad: "את התאריך הזה לא הבנתי. למשל: 3.12 ב-12."
+    chat_scheduled: "מתוזמן: {n} רעיונות יישלחו {where} ב{when}. אפשר לבטל עד אז: לבטל את הסקר."
+    chat_scheduled_none: "אין סקרים מתוזמנים."
+    chat_scheduled_intro: "סקרים מתוזמנים:"
+    chat_scheduled_line: "{n}. {when}, {where}: {titles}"
+    chat_scheduled_cancel_hint: "לביטול: לבטל את הסקר ומספר, למשל לבטל את הסקר 1."
+    chat_scheduled_cancelled: "בוטל. הסקר של {when} לא יישלח."
+    chat_scheduled_late: "הסקר שתוזמן ל{when} לא נשלח, כי הבוט לא היה זמין בזמן. אפשר לכתוב אותו שוב."
+    chat_scheduled_failed: "הסקר שתוזמן ל{when} לא נשלח, משהו נתקע. הרעיונות נשמרו בדשבורד, ואפשר לפרסם משם."
+    chat_edit_help: "אפשר לתקן כך: תשנה ל-14, תעביר למחר ב-10, תוריד את 2, תוסיף: ערב קריוקי, 3 במקום: טיול לצפון, או רשימה חדשה: ..."
+    chat_edit_empty: "לא נשארו רעיונות. אפשר להוסיף (תוסיף: ...) או לבטל."
+    chat_edit_reapprove: "שיניתי. הסקר לא יישלח עד שתאשרו שוב:"
+    chat_edit_after_sent: "הסקר כבר נשלח. סקר בוואטסאפ אי אפשר לשנות אחרי שהוא פורסם. אפשר לסגור רעיון בעמוד האירועים, כמו תמיד."
+    edit_city_sep: ", {city}"
+    page_scheduled_held: "מחכה לאישור שלך"
+    page_scheduled_ideas: "רעיון בכל שורה"
+    page_scheduled_save: "לשמור ולאשר"
+    page_scheduled_saved: "נשמר. יישלח בזמן שנקבע."
+    page_scheduled_err: "צריך לפחות רעיון אחד וזמן בטווח המותר."
+    page_scheduled_title: "סקרים מתוזמנים"
+    page_scheduled_cancel: "לבטל"
     # Events page (dashboard)
     admin_title: "רעיונות לאירועים"
     admin_lead: "רעיונות שעוד לא החלטת עליהם. הם מופיעים באתר עם כפתור מעניין אותי, ובקבוצות רק כשמפרסמים."
