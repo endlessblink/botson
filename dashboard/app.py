@@ -3702,14 +3702,16 @@ async def agent_event_request(request: Request, db: Database = Depends(get_db)):
 _EVENT_PICTURE_JOBS: dict[str, dict] = {}
 
 
-async def _run_event_picture_job(db: Database, job_id: str, *, link: dict, picture: bytes, ext: str) -> None:
+async def _run_event_picture_job(db: Database, job_id: str, *, link: dict, picture: bytes, ext: str,
+                                 caption: str = "") -> None:
     """Read the picture and keep what was read on the person's own open form."""
     from bot.utils.copy import load_copy
     from dashboard import event_picture
 
     job = _EVENT_PICTURE_JOBS[job_id]
     try:
-        fields = await event_picture.read_event_picture(picture, ext, codex_bin=_codex_binary_path() or "codex")
+        fields = await event_picture.read_event_picture(picture, ext, codex_bin=_codex_binary_path() or "codex",
+                                                        caption=caption)
         if fields:
             req = await db.get_event_request(token=link["url"].rsplit("/", 1)[1])
             if not await db.update_event_request(req["id"], expect_status="open",
@@ -3730,7 +3732,7 @@ async def agent_event_picture(request: Request, db: Database = Depends(get_db)):
     """A picture sent to Botty in a private WhatsApp chat becomes a form link with the
     fields filled in. Nothing is published: the person reviews and submits the form.
 
-    Body: {chat_id, requester, name, operator, image (base64), mime}. Botty says whether
+    Body: {chat_id, requester, name, operator, image (base64), mime, caption}. Botty says whether
     the sender is the operator (its own operator ids). Every limit is checked before any
     AI call. Reading outlasts the proxy limit, so this answers with a job id to poll.
     Agent-token only.
@@ -3789,7 +3791,9 @@ async def agent_event_picture(request: Request, db: Database = Depends(get_db)):
     for old_id in [k for k, v in _EVENT_PICTURE_JOBS.items() if now - v["created"] > _WA_SUMMARY_JOB_TTL_S]:
         _EVENT_PICTURE_JOBS.pop(old_id, None)
     job_id = secrets.token_hex(8)
-    task = asyncio.create_task(_run_event_picture_job(db, job_id, link=link, picture=picture, ext=ext))
+    # Words sent with the picture are read with it (as long as a text message may be).
+    caption = str(data.get("caption") or "").strip()[: int((cfg.get("text") or {}).get("max_chars", 3000))]
+    task = asyncio.create_task(_run_event_picture_job(db, job_id, link=link, picture=picture, ext=ext, caption=caption))
     _EVENT_PICTURE_JOBS[job_id] = {"status": "pending", "created": now, "task": task}
     return {"status": "pending", "job_id": job_id}
 
@@ -3802,6 +3806,89 @@ async def agent_event_picture_result(job_id: str, request: Request):
     if not job:
         raise HTTPException(status_code=404, detail="unknown job")
     return {k: job[k] for k in ("status", "result") if k in job}
+
+
+async def _run_event_text_job(job_id: str, work) -> None:
+    job = _EVENT_PICTURE_JOBS[job_id]
+    try:
+        job.update(status="done", result=await work)
+    except Exception as exc:
+        # The exception text may quote the message: log its type only.
+        logger.error("[event_text] job %s failed: %s", job_id, type(exc).__name__)
+        job.update(status="failed")
+
+
+@app.post("/api/agent/event-text")
+async def agent_event_text(request: Request, db: Database = Depends(get_db)):
+    """A private WhatsApp message to Botty that describes an event (a pasted invitation, free
+    words, an event link) becomes a form link with the fields filled in, or one short question
+    about what is missing; the answer to that question comes here too. Nothing is published.
+
+    Body: {chat_id, requester, name, operator, text}. Answers right away with
+    {status: "not_event"} (Botty carries on as before, no AI call, nothing used up), a refusal
+    with its text, or {status: "pending", job_id, working} to poll like a picture. The job's
+    result: {status: "ok", text, url} | {status: "question", text} | {status: "not_event", text}.
+    Agent-token only.
+    """
+    if not _is_agent_api_request(request):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    from bot.utils.copy import load_copy
+    from bot.utils.shared_events import _israel_now, is_known_member, member_cfg, person_ids
+    from dashboard import event_text
+
+    cfg = member_cfg()
+    tcfg = cfg.get("text") or {}
+    if not cfg.get("enabled") or not tcfg.get("enabled"):
+        raise HTTPException(status_code=409, detail="event from text is off")
+    data = await request.json()
+    chat_id = str(data.get("chat_id") or "")
+    requester = str(data.get("requester") or "").strip()
+    if not requester or not chat_id.endswith(("@c.us", "@lid")) or chat_id != requester:
+        raise HTTPException(status_code=403, detail="private WhatsApp chats only")
+    text = str(data.get("text") or "").strip()
+    name = str(data.get("name") or "").strip()
+    operator = data.get("operator") is True
+    ids = await person_ids(requester)
+    max_chars = int(tcfg.get("max_chars", 3000))
+    codex = _codex_binary_path() or "codex"
+
+    pending = await db.take_event_text_pending(platform=event_text.PLATFORM, user_ids=ids)
+    if event_text.pending_is_fresh(pending) and text:
+        work = event_text.answer(db, requester=requester, pending=pending, text=text[:max_chars], codex_bin=codex)
+    else:
+        if not text or not event_text.looks_like_event(text):
+            return {"status": "not_event"}
+        if not operator:
+            try:
+                known = await is_known_member(db, ids)
+            except RuntimeError:
+                logger.warning("[event_text] member check failed", exc_info=True)
+                raise HTTPException(status_code=503, detail="could not check group membership")
+            if not known:
+                return {"status": "members_only", "text": load_copy("member_events", "text_members_only_reply")}
+        if len(text) > max_chars:
+            return {"status": "too_long", "text": load_copy("member_events", "text_too_long_reply", max_chars=max_chars)}
+        claim_id = None
+        if not operator:
+            claim_id = await db.claim_event_text(platform=event_text.PLATFORM, user_ids=ids,
+                                                 day=_israel_now().date().isoformat(),
+                                                 cap=int(tcfg.get("max_per_day", 3)))
+            if claim_id is None:
+                return {"status": "limit", "text": load_copy("member_events", "text_limit_reply")}
+        work = event_text.start(db, requester=requester, name=name, ids=ids, text=text, operator=operator,
+                                claim_id=claim_id, codex_bin=codex)
+    now = time.time()
+    for old_id in [k for k, v in _EVENT_PICTURE_JOBS.items() if now - v["created"] > _WA_SUMMARY_JOB_TTL_S]:
+        _EVENT_PICTURE_JOBS.pop(old_id, None)
+    job_id = secrets.token_hex(8)
+    _EVENT_PICTURE_JOBS[job_id] = {"status": "pending", "created": now}
+    _EVENT_PICTURE_JOBS[job_id]["task"] = asyncio.create_task(_run_event_text_job(job_id, work))
+    return {"status": "pending", "job_id": job_id, "working": load_copy("member_events", "text_working_reply")}
+
+
+@app.get("/api/agent/event-text/{job_id}")
+async def agent_event_text_result(job_id: str, request: Request):
+    return await agent_event_picture_result(job_id, request)
 
 
 @app.post("/api/agent/event-mode")
@@ -4114,13 +4201,14 @@ async def member_event_form(token: str, request: Request, db: Database = Depends
     from bot.utils.shared_events import can_publish_directly, default_mode, load_templates
 
     can_publish = bool(req) and request_is_open(req) and await can_publish_directly(db, req)
-    from dashboard.event_picture import load_prefill
+    from dashboard.event_picture import load_prefill, prefill_source
 
     return templates.TemplateResponse(request, name="event_form.html", context={
         "templates": load_templates(), "can_publish": can_publish, "live": default_mode() == "real",
         "c": _member_form_copy(), "open": request_is_open(req), "token": token,
         "by": (req or {}).get("requester_name") or "", "today": today,
-        "prefill": load_prefill(req), "max_link": int(cfg.get("max_link_chars", 2000)),
+        "prefill": load_prefill(req), "prefill_from": prefill_source(req),
+        "max_link": int(cfg.get("max_link_chars", 2000)),
         "max_title": int(cfg.get("max_title_chars", 80)), "max_desc": int(cfg.get("max_description_chars", 1500)),
         "platforms": [{"name": str(p.get("name") or ""), "hosts": [str(h) for h in p.get("hosts") or []]}
                       for p in cfg.get("online_platforms") or []],

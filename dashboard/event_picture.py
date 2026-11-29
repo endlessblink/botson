@@ -42,16 +42,32 @@ class PictureReadError(RuntimeError):
     """Safe to log: never carries CLI output."""
 
 
-def _prompt() -> str:
+def _fill(template: str) -> str:
     now = _israel_now()
-    return (str((member_cfg().get("picture") or {}).get("prompt") or "")
-            .replace("{now}", now.strftime("%A %Y-%m-%d %H:%M"))
+    return (str(template or "").replace("{now}", now.strftime("%A %Y-%m-%d %H:%M"))
             .replace("{max_desc}", str(int(member_cfg().get("max_description_chars", 1500)))))
 
 
-def _schema() -> dict:
-    return {"type": "object", "additionalProperties": False, "required": list(AI_FIELDS),
-            "properties": {k: {"type": "string"} for k in AI_FIELDS}}
+def _prompt(caption: str = "") -> str:
+    """The picture instructions; words sent with the picture are added as more content to copy."""
+    pic = member_cfg().get("picture") or {}
+    text = _fill(pic.get("prompt"))
+    caption = _plain(str(caption or ""), lines=True)
+    if caption and pic.get("caption_block"):
+        # replace() last, so braces or {now} inside a stranger's words are never filled in
+        text += "\n" + _fill(pic["caption_block"]).replace("{caption}", caption)
+    return text
+
+
+def text_prompt(content: str) -> str:
+    """The instructions for event text (a pasted invitation, free words, what a public page shows)."""
+    return _fill((member_cfg().get("text") or {}).get("prompt")).replace("{content}", content)
+
+
+def _schema(extra: tuple[str, ...] = ()) -> dict:
+    keys = list(AI_FIELDS) + list(extra)
+    return {"type": "object", "additionalProperties": False, "required": keys,
+            "properties": {k: {"type": "string"} for k in keys}}
 
 
 def _base_env() -> dict[str, str]:
@@ -134,6 +150,15 @@ def load_prefill(req: dict | None) -> dict:
     return clean_reply({k: data.get(f) for k, f in AI_FIELDS.items()})
 
 
+def prefill_source(req: dict | None) -> str:
+    """Where the stored draft came from: "text" (a message or link) or "picture"."""
+    try:
+        data = json.loads((req or {}).get("prefill") or "{}")
+    except ValueError:
+        return "picture"
+    return "text" if isinstance(data, dict) and data.get("_from") == "text" else "picture"
+
+
 async def _run(cli: str, cmd: list[str], *, stdin: bytes, env: dict, cwd: str, default_s: int) -> bytes:
     started = time.monotonic()
     budget = cli_timeout_seconds(cli, default_s)
@@ -160,11 +185,14 @@ async def _run(cli: str, cmd: list[str], *, stdin: bytes, env: dict, cwd: str, d
     return stdout
 
 
-async def _read_with_codex(picture: bytes, ext: str, codex_bin: str) -> str:
+async def _read_with_codex(picture: bytes | None, ext: str | None, codex_bin: str, *,
+                           prompt: str | None = None, schema_keys: tuple[str, ...] = ()) -> str:
+    """No picture: text only (the content is inside the prompt)."""
     with tempfile.TemporaryDirectory(prefix="botson-picture-") as tmp:
         image, schema, out = Path(tmp) / f"picture.{ext}", Path(tmp) / "schema.json", Path(tmp) / "answer.txt"
-        image.write_bytes(picture)
-        schema.write_text(json.dumps(_schema()), encoding="utf-8")
+        if picture is not None:
+            image.write_bytes(picture)
+        schema.write_text(json.dumps(_schema(schema_keys)), encoding="utf-8")
         cmd = [codex_bin, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ignore-user-config",
                "--ignore-rules", "--ephemeral",  # --ephemeral: no session file that would keep the picture
                "--cd", tmp, "-c", 'web_search="disabled"']
@@ -174,20 +202,24 @@ async def _read_with_codex(picture: bytes, ext: str, codex_bin: str) -> str:
         if model:
             cmd += ["--model", model]
         # --image takes several values, so another option has to follow it before "-".
-        cmd += ["--image", str(image), "--output-schema", str(schema), "--output-last-message", str(out), "-"]
-        await _run("codex", cmd, stdin=_prompt().encode("utf-8"), env=codex_cli_env(_base_env()), cwd=tmp, default_s=120)
+        if picture is not None:
+            cmd += ["--image", str(image)]
+        cmd += ["--output-schema", str(schema), "--output-last-message", str(out), "-"]
+        await _run("codex", cmd, stdin=(prompt if prompt is not None else _prompt()).encode("utf-8"),
+                   env=codex_cli_env(_base_env()), cwd=tmp, default_s=120)
         try:
             return out.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             raise PictureReadError("codex CLI left no answer") from None
 
 
-async def _read_with_claude(picture: bytes, ext: str) -> str:
+async def _read_with_claude(picture: bytes | None, ext: str | None, *, prompt: str | None = None) -> str:
     # The picture goes in through stdin, so Claude needs no file tool (and gets none).
-    message = {"type": "user", "message": {"role": "user", "content": [
-        {"type": "image", "source": {"type": "base64", "media_type": _MIMES[ext],
-                                     "data": base64.b64encode(picture).decode()}},
-        {"type": "text", "text": _prompt()}]}}
+    content = [{"type": "text", "text": prompt if prompt is not None else _prompt()}]
+    if picture is not None:
+        content.insert(0, {"type": "image", "source": {"type": "base64", "media_type": _MIMES[ext],
+                                                       "data": base64.b64encode(picture).decode()}})
+    message = {"type": "user", "message": {"role": "user", "content": content}}
     model = str((member_cfg().get("picture") or {}).get("claude_model") or "sonnet")
     cmd = ["claude", "-p", "--model", model, "--safe-mode", "--no-session-persistence", "--strict-mcp-config",
            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", ""]
@@ -206,19 +238,24 @@ async def _read_with_claude(picture: bytes, ext: str) -> str:
     raise PictureReadError("claude CLI gave no result")
 
 
-async def read_event_picture(picture: bytes, ext: str, *, codex_bin: str) -> dict:
-    """Draft form fields, or {} when neither CLI could read anything usable."""
+async def _read_any(what: str, picture: bytes | None, ext: str | None, *, codex_bin: str, clean,
+                    prompt: str | None = None, schema_keys: tuple[str, ...] = ()):
+    """clean(answer) from the first CLI that gives a usable answer (Codex, then Claude), or None.
+
+    A plain picture is read with the CLIs' own defaults; only a caption or text changes the prompt."""
+    extra = {"prompt": prompt} if prompt is not None else {}
+    keys = {"schema_keys": schema_keys} if schema_keys else {}
     cap = max(1, int((member_cfg().get("picture") or {}).get("max_parallel", 2)))
     loop_id = id(asyncio.get_running_loop())
     while _running.get(loop_id, 0) >= cap:
         await asyncio.sleep(0.5)
     _running[loop_id] = _running.get(loop_id, 0) + 1
     try:
-        for name, read in (("codex", lambda: _read_with_codex(picture, ext, codex_bin)),
-                           ("claude", lambda: _read_with_claude(picture, ext))):
+        for name, read in (("codex", lambda: _read_with_codex(picture, ext, codex_bin, **extra, **keys)),
+                           ("claude", lambda: _read_with_claude(picture, ext, **extra))):
             started = time.monotonic()
             try:
-                fields = clean_reply(parse_reply(await read()))
+                result = clean(parse_reply(await read()))
             except PictureReadError as exc:
                 logger.warning("[event_picture] %s failed: %s", name, exc)
                 continue
@@ -226,12 +263,31 @@ async def read_event_picture(picture: bytes, ext: str, *, codex_bin: str) -> dic
                 # Unknown errors may quote the answer: type only.
                 logger.warning("[event_picture] %s failed: %s", name, type(exc).__name__)
                 continue
-            logger.info("[event_picture] %s read the picture in %.1fs: %s", name, time.monotonic() - started,
+            fields = result[1] if isinstance(result, tuple) else result
+            logger.info("[event_picture] %s read the %s in %.1fs: %s", name, what, time.monotonic() - started,
                         {k: len(v) for k, v in fields.items()})
-            return fields
-        logger.warning("[event_picture] neither codex nor claude could read the picture")
-        return {}
+            return result
+        logger.warning("[event_picture] neither codex nor claude could read the %s", what)
+        return None
     finally:
         _running[loop_id] -= 1
         if not _running[loop_id]:
             _running.pop(loop_id, None)
+
+
+async def read_event_picture(picture: bytes, ext: str, *, codex_bin: str, caption: str = "") -> dict:
+    """Draft form fields, or {} when neither CLI could read anything usable."""
+    prompt = _prompt(caption) if str(caption or "").strip() else None
+    return await _read_any("picture", picture, ext, codex_bin=codex_bin, clean=clean_reply, prompt=prompt) or {}
+
+
+def _text_answer(data: dict) -> tuple[bool, dict]:
+    is_event = str(data.get("is_event") or "").strip().lower() in ("yes", "true")
+    return is_event, (clean_reply(data) if is_event else {})
+
+
+async def read_event_text(content: str, *, codex_bin: str) -> tuple[bool | None, dict]:
+    """(is it an event, draft form fields). None: neither CLI could read it."""
+    result = await _read_any("text", None, None, codex_bin=codex_bin, clean=_text_answer,
+                             prompt=text_prompt(content), schema_keys=("is_event",))
+    return result if result is not None else (None, {})

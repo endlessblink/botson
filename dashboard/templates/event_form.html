@@ -101,7 +101,7 @@ body.dropping .pick button { border-color: var(--accent); }
     {% if by %}<div class="by">👤 {{ c.form_by }} <b>{{ by }}</b></div>{% endif %}
   </header>
 
-  {% if prefill %}<div class="from-pic">🖼️ {{ c.form_from_picture }}</div>{% endif %}
+  {% if prefill %}<div class="from-pic">{% if prefill_from == "text" %}📝 {{ c.form_from_text }}{% else %}🖼️ {{ c.form_from_picture }}{% endif %}</div>{% endif %}
 
   {% if templates %}
   <div class="tpls"><span>{{ c.form_templates }}</span>

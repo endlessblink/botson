@@ -89,6 +89,12 @@ class Database:
             # One row per picture a capped member had read, for the daily limit. No picture content.
             "CREATE TABLE IF NOT EXISTS event_picture_reads (id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "platform TEXT NOT NULL, user_id TEXT NOT NULL, day TEXT NOT NULL)",
+            # Same, for event text / link reads, which have their own daily limit.
+            "CREATE TABLE IF NOT EXISTS event_text_reads (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "platform TEXT NOT NULL, user_id TEXT NOT NULL, day TEXT NOT NULL)",
+            # The one question Botty asked about an event message, waiting for the answer (one per person).
+            "CREATE TABLE IF NOT EXISTS event_text_pending (platform TEXT NOT NULL, user_id TEXT NOT NULL, "
+            "data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (platform, user_id))",
             # Month calendar shared in a chat: the last post per group (for "it is right there"),
             # and one row per private copy a capped member got (for the daily limit).
             "CREATE TABLE IF NOT EXISTS calendar_posts (platform TEXT NOT NULL, chat_id TEXT NOT NULL, "
@@ -1103,16 +1109,53 @@ class Database:
     async def claim_event_picture(self, *, platform: str, user_ids: list[str], day: str, cap: int) -> bool:
         """Use up one of a person's picture reads for the day. One statement, so two
         pictures sent together can't both slip under the cap."""
+        return await self._claim_read("event_picture_reads", platform, user_ids, day, cap)
+
+    async def claim_event_text(self, *, platform: str, user_ids: list[str], day: str, cap: int) -> int | None:
+        """Use up one of a person's text / link reads for the day: the claim's id, or None at the cap."""
+        if not await self._claim_read("event_text_reads", platform, user_ids, day, cap):
+            return None
+        async with self._db.execute("SELECT MAX(id) FROM event_text_reads WHERE platform = ? AND user_id = ? AND day = ?",
+                                    (platform, user_ids[0], day)) as cursor:
+            return (await cursor.fetchone())[0]
+
+    async def release_event_text(self, claim_id: int) -> None:
+        """Give a read back (the message was not an event after all)."""
+        await self._db.execute("DELETE FROM event_text_reads WHERE id = ?", (claim_id,))
+        await self._db.commit()
+
+    async def _claim_read(self, table: str, platform: str, user_ids: list[str], day: str, cap: int) -> bool:
+        assert table in ("event_picture_reads", "event_text_reads")
         marks = ", ".join("?" for _ in user_ids)
         async with self._db.execute(
-            f"""INSERT INTO event_picture_reads (platform, user_id, day)
-                SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM event_picture_reads
+            f"""INSERT INTO {table} (platform, user_id, day)
+                SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM {table}
                                       WHERE platform = ? AND day = ? AND user_id IN ({marks})) < ?""",
             (platform, user_ids[0], day, platform, day, *user_ids, cap),
         ) as cursor:
             claimed = cursor.rowcount > 0
         await self._db.commit()
         return claimed
+
+    async def set_event_text_pending(self, *, platform: str, user_id: str, data: str, created_at: str) -> None:
+        await self._db.execute(
+            "INSERT OR REPLACE INTO event_text_pending (platform, user_id, data, created_at) VALUES (?, ?, ?, ?)",
+            (platform, user_id, data, created_at))
+        await self._db.commit()
+
+    async def take_event_text_pending(self, *, platform: str, user_ids: list[str]) -> dict | None:
+        """The waiting question for any of a person's ids, removed as it is read (it is answered once)."""
+        marks = ", ".join("?" for _ in user_ids)
+        async with self._db.execute(
+            f"SELECT user_id, data, created_at FROM event_text_pending WHERE platform = ? AND user_id IN ({marks}) "
+            "ORDER BY created_at DESC", (platform, *user_ids)) as cursor:
+            rows = [dict(r) for r in await cursor.fetchall()]
+        if not rows:
+            return None
+        await self._db.execute(f"DELETE FROM event_text_pending WHERE platform = ? AND user_id IN ({marks})",
+                               (platform, *user_ids))
+        await self._db.commit()
+        return rows[0]
 
     # ── Event ideas (interest check) ──
 
