@@ -125,6 +125,25 @@ def asks_for_event(text: str | None, *, private: bool = False) -> bool:
     )
 
 
+# The trusted-publishers list on the dashboard Events page (the template's anchor).
+TRUSTED_ANCHOR = "trusted-publishers"
+
+
+def asks_for_trusted_link(text: str | None) -> bool:
+    """The operator asks where to add a member who publishes without approval (words in config)."""
+    return _has_word(str(text or "").lower(), member_cfg().get("trusted_link_words"))
+
+
+def trusted_link_reply() -> dict | None:
+    """{text, url} pointing at the trusted list on the Events page; None without a dashboard address."""
+    from .config import PUBLIC_DASHBOARD_URL
+
+    if not PUBLIC_DASHBOARD_URL:
+        return None
+    url = f"{PUBLIC_DASHBOARD_URL}/events#{TRUSTED_ANCHOR}"
+    return {"url": url, "text": load_copy("member_events", "trusted_link_reply")}
+
+
 def _israel_now():
     from datetime import datetime
     from zoneinfo import ZoneInfo

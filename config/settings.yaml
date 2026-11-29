@@ -195,6 +195,9 @@ member_events:
       <<<
       {caption}
       >>>
+  # The operator (Telegram admin in a private chat with Botson; WhatsApp: Botty has its own list)
+  # asks where to add a member who publishes without approval and gets the link to that list.
+  trusted_link_words: ["מורשים", "מורשה", "מורשית", "להוסיף מורשה", "מפרסם קבוע", "מפרסמת קבועה", "מפרסמים קבועים", "משתמש קבוע", "בלי אישור", "ללא אישור", "trusted"]
   # Event from text or a link: a group member sends Botty a private message that describes an
   # event (a pasted invitation, a forwarded post, free words, an event link) and gets the same
   # personal form, filled in. The operator has no daily limit.
@@ -709,6 +712,8 @@ copy:
     picture_bad_file_reply: "את הקובץ הזה אני לא מצליח לפתוח. צריך תמונה JPG, PNG או WEBP עד {max_mb}MB."
     picture_unreadable_reply: "לא הצלחתי לקרוא את הפרטים מהתמונה, אז הטופס ריק."
     form_from_picture: "הפרטים מולאו מהתמונה. כדאי לבדוק שהכול נכון לפני ששולחים."
+    # The link to the trusted-publishers list, for the operator (the link follows on its own line).
+    trusted_link_reply: "כאן מוסיפים מי שמפרסם אירועים בלי אישור שלך:"
     # Event from text or a link (a private message to Botty).
     form_from_text: "הפרטים מולאו מההודעה שלך. כדאי לבדוק שהכול נכון לפני ששולחים."
     text_working_reply: "רגע, מכין לך טופס לאירוע מההודעה... ⏳"

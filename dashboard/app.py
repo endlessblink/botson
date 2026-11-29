@@ -3199,6 +3199,8 @@ async def live_topics_api(request: Request, db: Database = Depends(get_db)):
 @app.get("/events", response_class=HTMLResponse)
 async def events_page(request: Request, db: Database = Depends(get_db)):
     if not request.session.get("authenticated"):
+        # Back here after logging in (the browser keeps the #anchor of a link from the bot).
+        request.session["after_login"] = "/events"
         return RedirectResponse(url="/login", status_code=303)
 
     events = await db.get_all_events()
@@ -3222,6 +3224,7 @@ async def events_page(request: Request, db: Database = Depends(get_db)):
     return templates.TemplateResponse(request, name="events.html", context={
         "pending_requests": pending,
         "trusted_creators": await db.list_trusted_creators(),
+        "trusted_anchor": TRUSTED_ANCHOR,
         "member_default_mode": __import__("bot.utils.shared_events", fromlist=["default_mode"]).default_mode(),
         "events": events,
         "settings": settings,
@@ -3891,6 +3894,29 @@ async def agent_event_text_result(job_id: str, request: Request):
     return await agent_event_picture_result(job_id, request)
 
 
+@app.post("/api/agent/trusted-link")
+async def agent_trusted_link(request: Request):
+    """The operator asks Botty, in a private chat, where to add a member who publishes without
+    approval: the link to that list on the Events page. Botty says who the operator is (its own
+    ids); anyone else, or a group, gets nothing. Body: {chat_id, requester, operator}. Agent-token only.
+    """
+    if not _is_agent_api_request(request):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    from bot.utils.shared_events import trusted_link_reply
+
+    data = await request.json()
+    chat_id = str(data.get("chat_id") or "")
+    requester = str(data.get("requester") or "").strip()
+    if not requester or not chat_id.endswith(("@c.us", "@lid")) or chat_id != requester:
+        raise HTTPException(status_code=403, detail="private WhatsApp chats only")
+    if data.get("operator") is not True:
+        raise HTTPException(status_code=403, detail="operator only")
+    reply = trusted_link_reply()
+    if not reply:
+        raise HTTPException(status_code=503, detail="PUBLIC_DASHBOARD_URL is not set")
+    return {"status": "ok", **reply}
+
+
 @app.post("/api/agent/event-mode")
 async def agent_event_mode(request: Request, db: Database = Depends(get_db)):
     """Botty forwards a trusted co-admin's private "live / test" message. Body: {chat_id, requester, text}."""
@@ -3907,6 +3933,9 @@ async def agent_event_mode(request: Request, db: Database = Depends(get_db)):
     if not reply:
         raise HTTPException(status_code=404, detail="not a mode command")
     return {"reply": reply}
+
+
+from bot.utils.shared_events import TRUSTED_ANCHOR  # noqa: E402  (the Events page anchor Botty links to)
 
 
 def _member_form_copy() -> dict:
