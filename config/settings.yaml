@@ -197,7 +197,12 @@ member_events:
       >>>
   # The operator (Telegram admin in a private chat with Botson; WhatsApp: Botty has its own list)
   # asks where to add a member who publishes without approval and gets the link to that list.
-  trusted_link_words: ["מורשים", "מורשה", "מורשית", "להוסיף מורשה", "מפרסם קבוע", "מפרסמת קבועה", "מפרסמים קבועים", "משתמש קבוע", "בלי אישור", "ללא אישור", "trusted"]
+  # Either one of trusted_link_words alone, or a sentence with a word from trusted_link_add_words
+  # AND a phrase from trusted_link_no_approval, in any order ("אני רוצה להוסיף מישהו שיוכל לפרסם בלי שאאשר").
+  # A no-approval phrase alone is not enough: event texts say "בלי אישור" too.
+  trusted_link_words: ["מורשים", "מורשה", "מורשית", "להוסיף מורשה", "מפרסם קבוע", "מפרסמת קבועה", "מפרסמים קבועים", "משתמש קבוע", "trusted"]
+  trusted_link_add_words: ["להוסיף", "מוסיפים", "מוסיף", "להכניס", "לתת", "נותנים", "לאפשר", "מאפשרים", "לאשר ל", "לסמוך", "סומך", "שיוכל", "שתוכל", "שיוכלו", "יוכל", "תוכל"]
+  trusted_link_no_approval: ["בלי שאאשר", "בלי שאני אאשר", "בלי שאני מאשר", "בלי אישור", "בלי האישור שלי", "ללא אישור", "לא צריך אישור", "לא צריכה אישור", "לא צריכים אישור", "לפרסם לבד", "יפרסם לבד", "תפרסם לבד", "מפרסם קבוע", "מפרסמת קבועה"]
   # Event from text or a link: a group member sends Botty a private message that describes an
   # event (a pasted invitation, a forwarded post, free words, an event link) and gets the same
   # personal form, filled in. The operator has no daily limit.

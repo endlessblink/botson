@@ -130,8 +130,11 @@ TRUSTED_ANCHOR = "trusted-publishers"
 
 
 def asks_for_trusted_link(text: str | None) -> bool:
-    """The operator asks where to add a member who publishes without approval (words in config)."""
-    return _has_word(str(text or "").lower(), member_cfg().get("trusted_link_words"))
+    """The operator asks where to add a member who publishes without approval: a short form
+    alone, or an adding word together with a no-approval phrase (all in config, no AI)."""
+    cfg, low = member_cfg(), str(text or "").lower()
+    return _has_word(low, cfg.get("trusted_link_words")) or (
+        _has_word(low, cfg.get("trusted_link_add_words")) and _has_word(low, cfg.get("trusted_link_no_approval")))
 
 
 def trusted_link_reply() -> dict | None:

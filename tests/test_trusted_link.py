@@ -49,12 +49,41 @@ def run(tmp_path, body):
 LINK = "https://botson.example/events#" + shared_events.TRUSTED_ANCHOR
 
 
-def test_the_words_come_from_config_and_are_generous():
-    words = shared_events.member_cfg()["trusted_link_words"]
-    for text in ("איך מוסיפים מורשה?", "תן לי את הלינק למורשים", "להוסיף מפרסם קבוע", "שיפרסם בלי אישור שלי"):
-        assert shared_events.asks_for_trusted_link(text), text
-    assert not shared_events.asks_for_trusted_link("ערב משחקים ביום חמישי")
-    assert "מורשים" in words
+# Noam's own sentence, variations, and near-misses that must not trigger.
+ASKS = [
+    "אני רוצה להוסיף מישהו שיוכל לפרסם בלי שאאשר",
+    "בלי שאאשר, אני רוצה להוסיף מישהו שיפרסם",
+    "איך נותנים למישהו לפרסם בלי האישור שלי?",
+    "אפשר לתת לדנה לפרסם לבד?",
+    "רוצה להכניס חבר שלא צריך אישור כדי לפרסם",
+    "איך מוסיפים מורשה?",
+    "תן לי את הלינק למורשים",
+    "להוסיף מפרסם קבוע",
+]
+NOT_ASKS = [
+    "ערב משחקים ביום חמישי ב-20:00, כניסה חופשית בלי אישור מראש",
+    "מפגש בפארק, מגיעים בלי אישור, אפשר להביא חברים",
+    "אישרת את האירוע של דנה מיום חמישי?",
+    "צריך לאשר את האירוע של מחר?",
+    "אפשר להוסיף עוד משחק לערב?",
+]
+
+
+@pytest.mark.parametrize("text", ASKS)
+def test_short_words_and_free_sentences_are_recognised(text):
+    assert shared_events.asks_for_trusted_link(text), text
+
+
+@pytest.mark.parametrize("text", NOT_ASKS)
+def test_event_texts_and_approval_questions_are_not(text):
+    assert not shared_events.asks_for_trusted_link(text), text
+
+
+def test_all_the_words_live_in_config():
+    cfg = shared_events.member_cfg()
+    assert "מורשים" in cfg["trusted_link_words"] and "להוסיף" in cfg["trusted_link_add_words"]
+    assert "בלי שאאשר" in cfg["trusted_link_no_approval"]
+    assert "בלי אישור" not in cfg["trusted_link_words"]  # alone it is too common in event texts
 
 
 # ── WhatsApp, through Botty ──
@@ -105,7 +134,7 @@ def ctx(db):
 
 def test_an_admin_in_private_gets_the_link(tmp_path):
     async def body(db):
-        u = update("איך מוסיפים מורשה?")
+        u = update("אני רוצה להוסיף מישהו שיוכל לפרסם בלי שאאשר")
         await event_requests.handle_event_request(u, ctx(db))
         u.effective_message.reply_text.assert_awaited_once_with(
             f"{load_copy('member_events', 'trusted_link_reply')}\n{LINK}")
