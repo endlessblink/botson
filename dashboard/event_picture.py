@@ -20,7 +20,7 @@ import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 
-from bot.utils.cli_home import claude_cli_env, cli_timeout_seconds, codex_cli_env, log_cli_timing
+from bot.utils.cli_home import claude_cli_env, cli_timeout_seconds, codex_cli_env, kill_process_tree, log_cli_timing
 from bot.utils.shared_events import _israel_now, clean_form_fields, member_cfg
 
 logger = logging.getLogger(__name__)
@@ -165,19 +165,21 @@ async def _run(cli: str, cmd: list[str], *, stdin: bytes, env: dict, cwd: str, d
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            env=env, cwd=cwd)
+            env=env, cwd=cwd,
+            start_new_session=True,  # its own process group: a timeout kills all of it
+        )
     except OSError as exc:
         raise PictureReadError(f"{cli} CLI did not start ({type(exc).__name__})") from None
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(stdin), timeout=budget)
     except asyncio.TimeoutError:
-        proc.kill()
+        kill_process_tree(proc)
         await proc.wait()
         log_cli_timing(cli, "TIMEOUT", time.monotonic() - started, "event-picture")
         raise PictureReadError(f"{cli} CLI timed out after {budget}s") from None
     except BaseException:  # cancelled (shutdown): leave no orphan reading the picture
         if proc.returncode is None:
-            proc.kill()
+            kill_process_tree(proc)
         raise
     log_cli_timing(cli, "ok" if proc.returncode == 0 else "error", time.monotonic() - started, "event-picture")
     if proc.returncode != 0:

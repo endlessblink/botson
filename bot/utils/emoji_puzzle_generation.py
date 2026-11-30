@@ -43,10 +43,13 @@ async def _generate_via_claude(prompt: str) -> str | None:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=claude_cli_env(),
+            start_new_session=True,  # its own process group: a timeout kills all of it
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
-        proc.kill()
+        from bot.utils.cli_home import kill_process_tree
+
+        kill_process_tree(proc)
         await proc.wait()
         logger.warning("emoji_puzzle_refill: Claude CLI timed out")
         return None

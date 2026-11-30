@@ -62,6 +62,7 @@ from bot.utils.cli_home import (
     claude_cli_env,
     cli_timeout_seconds,
     codex_cli_env,
+    kill_process_tree,
     log_cli_timing,
     resolve_claude_home,
 )
@@ -1665,13 +1666,46 @@ _WA_SUMMARY_JOBS: dict[str, dict] = {}
 _WA_SUMMARY_JOB_TTL_S = 1800
 
 
+def _summary_budgets() -> list[tuple[str, int]]:
+    """[(provider, seconds), ...] for a WhatsApp summary, in order. Their sum stays under the time
+    Botty waits for the answer (settings llm.summary_cli_budgets; Botty: botsonSummarizer maxWaitMs)."""
+    from bot.utils.config import get_settings
+
+    cfg = ((get_settings() or {}).get("llm") or {}).get("summary_cli_budgets") or {}
+    order = cfg.get("order") or ["codex", "claude"]
+    return [(str(p), max(10, int(cfg.get(f"{p}_seconds", 60)))) for p in order]
+
+
+async def _summarize_with_fallback(prompt: str) -> tuple[str, str, list[str]]:
+    """(summary, provider, attempts). Codex first with its own short budget, then the Claude CLI."""
+    runners = {"codex": _generate_via_codex_cli, "claude": _generate_via_cli}
+    attempts: list[str] = []
+    for provider, budget in _summary_budgets():
+        run = runners.get(provider)
+        if not run:
+            continue
+        started = time.monotonic()
+        try:
+            out = str(await run(prompt, timeout=budget, context="whatsapp-summary") or "").strip()
+        except Exception as exc:
+            attempts.append(f"{provider} {time.monotonic() - started:.0f}s: {redact_sensitive(str(exc))[:120]}")
+            logger.warning("whatsapp summary: %s failed after %.1fs: %s", provider, time.monotonic() - started, exc)
+            continue
+        if out:
+            attempts.append(f"{provider} {time.monotonic() - started:.0f}s: ok")
+            return out, provider, attempts
+        attempts.append(f"{provider} {time.monotonic() - started:.0f}s: empty")
+    raise RuntimeError("; ".join(attempts) or "no summary provider configured")
+
+
 async def _run_whatsapp_summary_job(job_id: str, prompt: str) -> None:
     job = _WA_SUMMARY_JOBS[job_id]
     started = time.monotonic()
     try:
-        summary = await _generate_via_codex_cli(prompt)
-        job.update(status="done", summary=str(summary or "").strip())
-        logger.info("whatsapp summary job %s done in %.1fs", job_id, time.monotonic() - started)
+        summary, provider, attempts = await _summarize_with_fallback(prompt)
+        job.update(status="done", summary=summary, provider=provider)
+        logger.info("whatsapp summary job %s done by %s in %.1fs (%s)", job_id, provider,
+                    time.monotonic() - started, "; ".join(attempts))
     except Exception as exc:
         job.update(status="failed", error=str(exc)[:300])
         logger.warning("whatsapp summary job %s failed after %.1fs: %s", job_id, time.monotonic() - started, exc)
@@ -6324,7 +6358,7 @@ def build_generation_prompt(
     )
 
 
-async def _generate_via_cli(prompt: str) -> str:
+async def _generate_via_cli(prompt: str, *, timeout: int | None = None, context: str = "planner") -> str:
     """Try generating content via Claude Code CLI.
 
     HOME is resolved by probing for real credentials (see
@@ -6333,23 +6367,29 @@ async def _generate_via_cli(prompt: str) -> str:
     timeout per generated row — the 2026-07-27 Populate stall.
     """
     env = claude_cli_env()
-    budget = cli_timeout_seconds("claude", 90)
+    budget = timeout or cli_timeout_seconds("claude", 90)
     started = time.monotonic()
+    # A long prompt (a whole chat transcript) goes in on stdin: one command-line argument is
+    # capped at 128 KB on Linux.
+    on_stdin = len(prompt.encode("utf-8")) > 64_000
     proc = await asyncio.create_subprocess_exec(
-        "claude", "-p", prompt, "--model", "sonnet",
+        "claude", "-p", *([] if on_stdin else [prompt]), "--model", "sonnet",
         "--safe-mode", "--no-session-persistence",
+        stdin=asyncio.subprocess.PIPE if on_stdin else None,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
+        start_new_session=True,  # its own process group: a timeout kills all of it
     )
     try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=budget)
+        stdout, stderr = await asyncio.wait_for(
+            proc.communicate(prompt.encode("utf-8") if on_stdin else None), timeout=budget)
     except TimeoutError as e:
-        proc.kill()
+        kill_process_tree(proc)
         await proc.wait()
-        log_cli_timing("claude", "TIMEOUT", time.monotonic() - started, "planner")
+        log_cli_timing("claude", "TIMEOUT", time.monotonic() - started, context)
         raise RuntimeError(f"CLI timed out after {budget}s") from e
-    log_cli_timing("claude", "ok", time.monotonic() - started, "planner")
+    log_cli_timing("claude", "ok", time.monotonic() - started, context)
     stdout_text = stdout.decode(errors="replace").strip()
     stderr_text = stderr.decode(errors="replace").strip()
     if proc.returncode != 0:
@@ -6400,7 +6440,7 @@ def _ensure_codex_home_dir(real_home: str, *, context: str) -> None:
             raise RuntimeError(f"could not create .codex dir at {codex_dir}: {exc}") from exc
 
 
-async def _generate_via_codex_cli(prompt: str) -> str:
+async def _generate_via_codex_cli(prompt: str, *, timeout: int | None = None, context: str = "planner") -> str:
     """Fallback generation via Codex CLI.
 
     Codex reads auth/config from CODEX_HOME when set, otherwise from HOME. Keep
@@ -6444,19 +6484,20 @@ async def _generate_via_codex_cli(prompt: str) -> str:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env,
+            start_new_session=True,  # its own process group: a timeout kills all of it
         )
-        codex_budget = cli_timeout_seconds("codex", 120)
+        codex_budget = timeout or cli_timeout_seconds("codex", 120)
         codex_started = time.monotonic()
         try:
             stdout, stderr = await asyncio.wait_for(
                 proc.communicate(prompt.encode("utf-8")), timeout=codex_budget
             )
         except TimeoutError as e:
-            proc.kill()
+            kill_process_tree(proc)
             await proc.wait()
-            log_cli_timing("codex", "TIMEOUT", time.monotonic() - codex_started, "planner")
+            log_cli_timing("codex", "TIMEOUT", time.monotonic() - codex_started, context)
             raise RuntimeError(f"Codex CLI timed out after {codex_budget}s") from e
-        log_cli_timing("codex", "ok", time.monotonic() - codex_started, "planner")
+        log_cli_timing("codex", "ok", time.monotonic() - codex_started, context)
         stdout_text = stdout.decode(errors="replace").strip()
         stderr_text = stderr.decode(errors="replace").strip()
         if proc.returncode != 0:
@@ -11304,11 +11345,12 @@ async def _generate_today_plan_via_claude_cli(bundle: dict) -> tuple[dict, dict]
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
+        start_new_session=True,  # its own process group: a timeout kills all of it
     )
     try:
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=240)
     except asyncio.TimeoutError:
-        proc.kill()
+        kill_process_tree(proc)
         raise RuntimeError("claude CLI timed out after 240s")
 
     stdout = stdout_b.decode(errors="replace").strip()
@@ -11400,6 +11442,7 @@ async def _generate_today_plan_via_codex_cli(bundle: dict) -> tuple[dict, dict]:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env,
+            start_new_session=True,  # its own process group: a timeout kills all of it
         )
         try:
             stdout_b, stderr_b = await asyncio.wait_for(
@@ -11407,7 +11450,7 @@ async def _generate_today_plan_via_codex_cli(bundle: dict) -> tuple[dict, dict]:
                 timeout=300,
             )
         except asyncio.TimeoutError:
-            proc.kill()
+            kill_process_tree(proc)
             raise RuntimeError("codex CLI timed out after 300s")
     finally:
         try:

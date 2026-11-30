@@ -185,6 +185,26 @@ def log_cli_timing(cli: str, outcome: str, seconds: float, context: str = "-") -
     )
 
 
+def kill_process_tree(proc) -> None:
+    """Kill a CLI and everything it started. The `codex` and `claude` commands are wrappers that
+    start the real program as a child: killing only the wrapper left that child running for
+    minutes after a timeout (2026-11-30 summary). So every CLI starts in its own session
+    (start_new_session=True) and a timeout kills that whole process group."""
+    import os
+    import signal
+
+    try:
+        pid = getattr(proc, "pid", None)
+        if not isinstance(pid, int):
+            raise ProcessLookupError
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+
+
 def cli_timeout_seconds(cli: str, default: int) -> int:
     """Per-CLI time budget, operator-tunable without a code change.
 

@@ -1373,6 +1373,13 @@ llm:
   cli_timeouts:
     claude_seconds: 180
     codex_seconds: 240
+  # WhatsApp group summary: Codex first with a short budget, then the Claude CLI. The sum must stay
+  # under the time Botty waits for the answer (botsonSummarizer maxWaitMs = 240s), leaving room for
+  # Botty's polling: 75 + 120 = 195s. On 2026-11-30 Codex answered only after 5 minutes.
+  summary_cli_budgets:
+    order: [codex, claude]
+    codex_seconds: 75
+    claude_seconds: 120
   prompt_rules: {}  # Phase B.6 populates from dashboard/app.py:1080+, 3000+
 
 engagement_verdict:
