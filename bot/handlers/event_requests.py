@@ -9,6 +9,7 @@ admins with approve / reject buttons; approval publishes it to both groups
 from __future__ import annotations
 
 import logging
+import os
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import CallbackQueryHandler, ContextTypes, MessageHandler, filters
@@ -162,7 +163,35 @@ async def handle_idea_chat_button(update: Update, context: ContextTypes.DEFAULT_
     await query.message.reply_text(text, disable_web_page_preview=True)
 
 
+async def handle_private_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """An admin's picture in a private chat that asks for a poll (its caption, or a waiting poll request)
+    becomes the idea and its cover. Any other picture is left alone, as before."""
+    message, user, chat = update.effective_message, update.effective_user, update.effective_chat
+    if not message or not user or not chat or chat.type != "private" or user.id not in ADMIN_IDS or not message.photo:
+        return
+    from ..utils import idea_form
+    from .calendar import _media_dir
+
+    db: Database = context.bot_data["db"]
+    caption = str(message.caption or "")
+    if not await idea_form.picture_wanted(db, platform="telegram", user_id=str(user.id), caption=caption):
+        return
+    await message.reply_text(load_copy("idea_form", "picture_working"))
+    try:
+        file = await message.photo[-1].get_file()
+        picture = bytes(await file.download_as_bytearray())
+        r = await idea_form.offer_from_picture(db, platform="telegram", user_id=str(user.id), picture=picture,
+                                               ext="jpg", caption=caption, media_dir=_media_dir(),
+                                               codex_bin=os.getenv("CODEX_BIN", "codex"))
+    except Exception:
+        logger.exception("event_requests: poll picture failed")
+        await message.reply_text(load_copy("idea_form", "picture_unreadable"))
+        return
+    await message.reply_text(r["text"], reply_markup=_idea_chat_markup(r.get("buttons")), disable_web_page_preview=True)
+
+
 def register(app) -> None:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_event_request), group=7)
+    app.add_handler(MessageHandler(filters.PHOTO & filters.ChatType.PRIVATE, handle_private_photo), group=7)
     app.add_handler(CallbackQueryHandler(handle_decision, pattern=r"^evreq_(ok|no)_\d+(_(real|test|trust))?$"))
     app.add_handler(CallbackQueryHandler(handle_idea_chat_button, pattern=r"^ideachat_(test|real|cancel)$"))

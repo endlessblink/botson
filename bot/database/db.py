@@ -126,6 +126,9 @@ class Database:
             "stage TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (platform, user_id))",
             # "maybe" from a one-idea WhatsApp poll; empty = interested.
             "ALTER TABLE event_idea_interest ADD COLUMN level TEXT",
+            # The interest check's own form (a personal, short-lived link for the operator).
+            "CREATE TABLE IF NOT EXISTS idea_forms (token TEXT PRIMARY KEY, platform TEXT NOT NULL, user_id TEXT NOT NULL, "
+            "data TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, expires_at TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS event_idea_posts (id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL, "
             "target TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT, poll_stanza TEXT, ideas TEXT NOT NULL, created_at TEXT)",
             "CREATE TABLE IF NOT EXISTS event_whatsapp_rsvps (event_id INTEGER NOT NULL, voter_id TEXT NOT NULL, status TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (event_id, voter_id))",
@@ -1163,6 +1166,23 @@ class Database:
         return rows[0]
 
     # ── Event ideas (interest check) ──
+
+    async def create_idea_form(self, *, token: str, platform: str, user_id: str, data: str, created_at: str,
+                               expires_at: str) -> None:
+        await self._db.execute(
+            "INSERT INTO idea_forms (token, platform, user_id, data, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (token, platform, user_id, data, created_at, expires_at))
+        await self._db.commit()
+
+    async def get_idea_form(self, token: str) -> dict | None:
+        async with self._db.execute("SELECT * FROM idea_forms WHERE token = ?", (token,)) as cursor:
+            row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def update_idea_form(self, token: str, **fields) -> None:
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        await self._db.execute(f"UPDATE idea_forms SET {cols} WHERE token = ?", (*fields.values(), token))
+        await self._db.commit()
 
     async def set_idea_chat_pending(self, *, platform: str, user_id: str, stage: str, data: str, created_at: str) -> None:
         await self._db.execute(

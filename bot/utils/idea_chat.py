@@ -328,7 +328,11 @@ def preview(ideas: list[dict], dropped: int = 0, at: datetime | None = None) -> 
     question, options, _several = poll_spec(ideas)
     poll = [load_copy("event_ideas", "chat_preview_poll", question=question),
             *(load_copy("event_ideas", "chat_preview_option", text=o[1]) for o in options)]
-    parts = [load_copy("event_ideas", "chat_preview_intro"), "", post_text(ideas), "", *poll]
+    parts = [load_copy("event_ideas", "chat_preview_intro"), ""]
+    covered = [i for i in ideas if i.get("cover_path")]
+    if covered:  # the post goes out as this picture with the text under it
+        parts += [load_copy("idea_form", "preview_cover", title=covered[0]["title"]), ""]
+    parts += [post_text(ideas), "", *poll]
     if len(ideas) > 1:  # only for him: the numbers his fixes use ("תוריד את 2"); the post has none
         parts += ["", load_copy("event_ideas", "chat_preview_numbers", list=load_copy(
             "event_ideas", "chat_preview_numbers_sep").join(f"{n} {i['title']}" for n, i in enumerate(ideas, 1)))]
@@ -402,7 +406,7 @@ async def _publish(bot, db, ideas: list[dict], mode: str) -> str:
 async def handle(db, *, platform: str, user_id: str, text: str, bot_factory) -> dict:
     """The caller has checked this is the operator, in a private chat. Returns NOT_OURS (carry on as
     before) or {"status": "reply", "text", "buttons"?}. bot_factory() gives the Telegram bot to post with."""
-    from . import idea_schedule
+    from . import idea_form, idea_schedule
 
     if not chat_cfg().get("enabled", True):
         return NOT_OURS
@@ -433,6 +437,7 @@ async def handle(db, *, platform: str, user_id: str, text: str, bot_factory) -> 
             return {"status": "reply", "text": idea_schedule.error_text(when)}
         if answer == "cancel" and not rest:
             await db.clear_idea_chat_pending(platform=platform, user_id=user_id)
+            await idea_form.close(db, data.get("form_token"))
             if row_id:
                 await idea_schedule.cancel(db, row_id)
             return {"status": "reply", "text": load_copy("event_ideas", "chat_cancelled")}
@@ -440,6 +445,7 @@ async def handle(db, *, platform: str, user_id: str, text: str, bot_factory) -> 
             # Taken off first, so a second tap or a repeated message never posts twice.
             if not await db.clear_idea_chat_pending(platform=platform, user_id=user_id):
                 return NOT_OURS
+            await idea_form.close(db, data.get("form_token"))  # answered here: the form can't post it again
             at = when["at"] if when else current
             if at and at <= _now():
                 return {"status": "reply", "text": load_copy("event_ideas", "chat_when_past")}
@@ -517,12 +523,22 @@ async def _offer(db, platform: str, user_id: str, ideas: list[dict], at: datetim
                  row_id: int | None = None) -> dict:
     if not ideas:  # asked once already: no second round
         return {"status": "reply", "text": load_copy("event_ideas", "chat_no_ideas")}
+    from . import idea_form
+
     keep, dropped = ideas[: _max()], max(0, len(ideas) - _max())
+    old = await db.get_idea_chat_pending(platform=platform, user_id=user_id)
+    old_token = json.loads(old["data"] or "{}").get("form_token") if old else None
+    token = None if row_id else await idea_form.open_form(db, platform=platform, user_id=user_id, ideas=keep, at=at,
+                                                          token=old_token)
     await db.set_idea_chat_pending(platform=platform, user_id=user_id, stage="confirm",
                                    data=json.dumps({"ideas": keep, "at": at.isoformat() if at else None,
-                                                    "row_id": row_id}, ensure_ascii=False),
+                                                    "row_id": row_id, "form_token": token}, ensure_ascii=False),
                                    created_at=_now().isoformat())
-    return {"status": "reply", "text": preview(keep, dropped, at), "buttons": buttons()}
+    text = preview(keep, dropped, at)
+    url = idea_form.form_url(token) if token else None
+    if url:  # everything can also be edited there; the chat answers keep working
+        text += "\n\n" + load_copy("idea_form", "chat_link", url=url)
+    return {"status": "reply", "text": text, "buttons": buttons()}
 
 
 async def _list_scheduled(db) -> str:

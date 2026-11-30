@@ -3783,6 +3783,19 @@ async def agent_event_picture(request: Request, db: Database = Depends(get_db)):
     except (ValueError, HTTPException):
         return {"status": "bad_image", "text": load_copy("member_events", "picture_bad_file_reply", max_mb=f"{max_mb:g}")}
 
+    caption = str(data.get("caption") or "").strip()[: int((cfg.get("text") or {}).get("max_chars", 3000))]
+    from bot.utils import idea_form
+
+    if operator and await idea_form.picture_wanted(db, platform="whatsapp", user_id=requester, caption=caption):
+        # The operator's screenshot for a poll: read it into an idea, keep it as the cover, show the preview.
+        work = idea_form.offer_from_picture(db, platform="whatsapp", user_id=requester, picture=picture, ext=ext,
+                                            caption=caption, media_dir=MEDIA_DIR,
+                                            codex_bin=_codex_binary_path() or "codex")
+        job_id = secrets.token_hex(8)
+        _EVENT_PICTURE_JOBS[job_id] = {"status": "pending", "created": time.time()}
+        _EVENT_PICTURE_JOBS[job_id]["task"] = asyncio.create_task(_run_event_text_job(job_id, work))
+        return {"status": "pending", "job_id": job_id, "working": load_copy("idea_form", "picture_working")}
+
     if not operator and not await db.claim_event_picture(
         platform="whatsapp", user_ids=ids, day=_israel_now().date().isoformat(), cap=int(pic.get("max_per_day", 1)),
     ):
@@ -3796,7 +3809,6 @@ async def agent_event_picture(request: Request, db: Database = Depends(get_db)):
         _EVENT_PICTURE_JOBS.pop(old_id, None)
     job_id = secrets.token_hex(8)
     # Words sent with the picture are read with it (as long as a text message may be).
-    caption = str(data.get("caption") or "").strip()[: int((cfg.get("text") or {}).get("max_chars", 3000))]
     task = asyncio.create_task(_run_event_picture_job(db, job_id, link=link, picture=picture, ext=ext, caption=caption))
     _EVENT_PICTURE_JOBS[job_id] = {"status": "pending", "created": now, "task": task}
     return {"status": "pending", "job_id": job_id}
@@ -3940,6 +3952,95 @@ async def agent_trusted_link(request: Request):
     if not reply:
         raise HTTPException(status_code=503, detail="PUBLIC_DASHBOARD_URL is not set")
     return {"status": "ok", **reply}
+
+
+# ── The interest check's own form (a personal, short-lived link for the operator) ──
+
+def _idea_form_page(request: Request, *, open_: bool, rows: list[dict] | None = None, at=None, message: str = "",
+                    done: bool = False):
+    from bot.utils import event_ideas
+    from bot.utils.copy import load_copy_block
+
+    ic = event_ideas.cfg()
+    return templates.TemplateResponse(request, name="idea_form.html", context={
+        "c": load_copy_block("idea_form", default={}) or {}, "open": open_, "rows": rows or [], "message": message,
+        "done": done, "at_local": at.strftime("%Y-%m-%dT%H:%M") if at else "",
+        "max_title": int(ic.get("title_max_chars", 80)), "max_when": int(ic.get("when_max_chars", 40)),
+        "max_city": int(ic.get("city_max_chars", 40)), "max_desc": int(ic.get("description_max_chars", 300)),
+    })
+
+
+def _idea_form_rows(data: dict) -> list[dict]:
+    from bot.utils import idea_chat, idea_form
+
+    ideas = list(data.get("ideas") or [])
+    room = min(int(idea_form.cfg().get("max_ideas", 10)), idea_chat._max())
+    return (ideas + [{}])[: max(room, len(ideas))]
+
+
+@app.get("/p/{token}", response_class=HTMLResponse)
+async def idea_form_page(token: str, request: Request, db: Database = Depends(get_db)):
+    from bot.utils import idea_form
+
+    row = await db.get_idea_form(token)
+    if not idea_form.is_open(row):
+        return _idea_form_page(request, open_=False)
+    data = json.loads(row["data"] or "{}")
+    at = datetime.fromisoformat(data["at"]) if data.get("at") else None
+    return _idea_form_page(request, open_=True, rows=_idea_form_rows(data), at=at)
+
+
+@app.post("/p/{token}", response_class=HTMLResponse)
+async def idea_form_submit(token: str, request: Request, db: Database = Depends(get_db)):
+    """Submitting is the operator's approval: the same publish / schedule path as his chat answer."""
+    from telegram import Bot
+
+    from bot.utils import event_ideas, idea_form, idea_schedule
+    from bot.utils.copy import load_copy
+
+    row = await db.get_idea_form(token)
+    if not idea_form.is_open(row):
+        return _idea_form_page(request, open_=False)
+    data = json.loads(row["data"] or "{}")
+    known_covers = {i.get("cover_path") for i in data.get("ideas") or [] if i.get("cover_path")}
+    form = await request.form()
+    ideas, rows = [], []
+    try:
+        count = min(int(form.get("count") or 0), int(idea_form.cfg().get("max_ideas", 10)))
+    except ValueError:
+        count = 0
+    for i in range(count):
+        cover = str(form.get(f"keep_cover_{i}") or "")
+        cover = cover if cover in known_covers else None
+        upload = form.get(f"cover_{i}")
+        if upload is not None and getattr(upload, "filename", ""):
+            blob = await upload.read(_MAX_COVER_BYTES + 1)
+            if blob:
+                try:
+                    if len(blob) > _MAX_COVER_BYTES:
+                        raise HTTPException(status_code=413)
+                    ext = _validated_cover_ext(blob, upload.content_type)
+                except HTTPException:
+                    return _idea_form_page(request, open_=True, rows=_idea_form_rows(data),
+                                           message=load_copy("idea_form", "err_picture"))
+                cover = idea_form.save_cover(blob, ext, MEDIA_DIR)
+        fields, err = event_ideas.clean_idea({"title": form.get(f"title_{i}"), "when_text": form.get(f"when_{i}"),
+                                              "city": form.get(f"city_{i}"), "description": form.get(f"description_{i}"),
+                                              "cover_path": cover})
+        if not err:
+            ideas.append({k: fields[k] for k in ("title", "when_text", "city", "place_type", "description", "cover_path")})
+    at = None
+    if str(form.get("at") or "").strip():
+        try:
+            at = datetime.fromisoformat(str(form.get("at"))).replace(tzinfo=idea_schedule.IL)
+        except ValueError:
+            at = None
+    result = await idea_form.submit(db, token, ideas=ideas, mode=str(form.get("mode") or ""), at=at,
+                                    bot_factory=lambda: Bot(os.getenv("BOT_TOKEN", "")))
+    if result["status"] == "bad":
+        return _idea_form_page(request, open_=True, rows=_idea_form_rows({"ideas": ideas or data.get("ideas")}),
+                               at=at, message=result["text"])
+    return _idea_form_page(request, open_=False, message=result["text"], done=result["status"] != "closed")
 
 
 @app.post("/api/agent/event-mode")

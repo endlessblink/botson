@@ -148,6 +148,15 @@ event_ideas:
       add_words: ["תוסיף:", "להוסיף:", "תוסיף רעיון", "להוסיף רעיון", "עוד רעיון:"]
       replace_all_words: ["רשימה חדשה:", "הרשימה החדשה:", "במקום הכל:", "במקום כולם:"]
       instead_words: ["במקום"]  # "3 במקום: טיול לצפון"
+    # The poll's own form: offered with the chat preview, only when he asked for a poll.
+    # A picture is a poll only from him, with a caption asking for one or within
+    # picture_window_minutes after a poll request that waits for its ideas.
+    form:
+      enabled: true
+      link_minutes: 60
+      picture_window_minutes: 10
+      max_ideas: 10               # rows on the form (the publish limit still applies)
+      topic_ignore: ["זה", "הזה", "את זה", "התמונה", "הזאת"]   # "סקר על זה": no title from the words
     time_reply_max_words: 6   # while the preview waits, a reply this short may be just a time
     # Sending it later: "סקר עניין מחר ב12: ..." or the answer "אמיתי ביום שישי ב-10:00", or a time
     # on its own while the preview waits. Israel time, read by these rules (no AI).
@@ -831,6 +840,31 @@ copy:
     howto: "בטלפון של בוטי: וואטסאפ ← מכשירים מקושרים ← קישור מכשיר, וסרוק/י את הקוד. הקוד מתחדש לבד."
     restart_button: "להחיות את החיבור"
     no_qr: "אין קוד כרגע. לחץ/י על ״להחיות את החיבור״ ותחכה/י כחצי דקה."
+  idea_form:
+    # The interest check's own form (draft wording for Noam).
+    chat_link: "אפשר גם לערוך הכול בטופס: {url}"
+    preview_cover: "🖼️ עם התמונה ששלחת, הטקסט יופיע מתחתיה ({title})"
+    picture_working: "קיבלתי את התמונה, מכין את הסקר... ⏳"
+    picture_unreadable: "לא הצלחתי לקרוא פרטים מהתמונה. אפשר לכתוב: סקר על ... ולשלוח אותה שוב."
+    title: "סקר עניין"
+    intro: "בודקים מי מתעניין, לפני שמחליטים על אירוע. מה שכתוב כאן יופיע בקבוצות, עם סקר."
+    idea_label: "רעיון {n}"
+    f_title: "מה הרעיון"
+    f_when: "מתי בערך (למשל 15.12)"
+    f_city: "עיר"
+    f_description: "כמה מילים (לא חובה)"
+    f_cover: "תמונה (לא חובה)"
+    f_cover_keep: "התמונה ששלחת תצורף"
+    f_cover_remove: "בלי תמונה"
+    f_mode: "לאן לשלוח"
+    f_mode_test: "לקבוצות הבדיקה"
+    f_mode_real: "לקבוצות האמיתיות"
+    f_at: "מתי לשלוח (ריק = עכשיו)"
+    submit: "לשלוח"
+    done: "נשלח. אפשר לסגור את הדף."
+    closed: "הטופס הזה כבר לא פתוח. אפשר לבקש סקר חדש מהבוט."
+    err_ideas: "צריך לפחות רעיון אחד, ולבחור לאן לשלוח."
+    err_picture: "את התמונה הזאת לא הצלחתי לפתוח. צריך JPG, PNG או WEBP עד 8MB."
   member_events:
     # Bot reply to "create an event"; {minutes} = link lifetime.
     link_reply: "📝 הנה טופס קצר לאירוע חדש. אחרי אישור קצר הוא יתפרסם גם בטלגרם וגם בוואטסאפ.\nהקישור תקף ל-{minutes} דקות:"

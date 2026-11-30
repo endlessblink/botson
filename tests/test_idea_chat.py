@@ -277,7 +277,7 @@ def test_noams_pub_quiz_message_is_one_idea_with_its_details(tmp_path, monkeypat
     async def body(db):
         r = await say(db, PUB)
         assert "*פאב קוויז* · 15.12 · תל אביב" in r["text"] and "עד 6 שחקנים" in r["text"]
-        assert "1. " not in r["text"] and "http" not in r["text"]
+        assert "1. " not in r["text"] and "/welcome" not in r["text"]
     run(tmp_path, body)
 
 
@@ -339,7 +339,7 @@ def test_the_pub_quiz_post_is_one_question_with_its_own_poll(tmp_path, monkeypat
         assert load_copy("event_ideas", "post_intro_one") in r["text"]
         assert load_copy("event_ideas", "wa_poll_question_one") in r["text"]
         assert all(load_copy("event_ideas", "chat_preview_option", text=o) in r["text"] for o in options)
-        assert "http" not in r["text"] and load_copy("event_ideas", "chat_preview_numbers", list="x")[:8] not in r["text"]
+        assert "/welcome" not in r["text"] and load_copy("event_ideas", "chat_preview_numbers", list="x")[:8] not in r["text"]
         await say(db, "בדיקה")
         wa = text.await_args.args[1]
         assert wa == event_ideas.post_text([idea])  # exactly what the preview showed

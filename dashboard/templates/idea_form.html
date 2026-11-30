@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>{{ c.title }}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+/* The same world as the member event form (event_form.html): warm paper, one orange accent. */
+:root {
+  --bg: #f4f1ec; --card: #ffffff; --ink: #1d1b19; --muted: #6f6962; --line: #e6e0d8;
+  --field: #faf8f5; --accent: #e8572a; --accent-ink: #ffffff; --ok: #1f9d55; --err: #c93a2a;
+  --bubble: #e7f7dc; --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 28px rgba(60,40,20,.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141312; --card: #1d1c1a; --ink: #f3efe9; --muted: #a8a29a; --line: #2f2d2a;
+    --field: #252321; --accent: #ff6f43; --bubble: #1f3a2a; --shadow: 0 8px 28px rgba(0,0,0,.35);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font-family: "Heebo", system-ui, sans-serif; font-size: 16px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 520px; margin: 0 auto; padding: 20px 16px 120px; }
+header { padding: 8px 4px 18px; }
+h1 { font-size: 28px; font-weight: 800; margin: 0 0 4px; letter-spacing: -.01em; }
+.intro { color: var(--muted); margin: 0; max-width: 60ch; }
+.card { background: var(--card); border-radius: 18px; box-shadow: var(--shadow); padding: 18px; margin-bottom: 14px; }
+.card h2 { font-size: 17px; font-weight: 700; margin: 0 0 14px; }
+.field { margin-bottom: 16px; }
+.field:last-child { margin-bottom: 0; }
+label { display: flex; justify-content: space-between; align-items: baseline; font-weight: 500; font-size: 15px; margin-bottom: 6px; }
+input[type=text], input[type=datetime-local], textarea {
+  width: 100%; font: inherit; color: var(--ink); background: var(--field); border: 1.5px solid var(--line);
+  border-radius: 12px; padding: 12px 14px; outline: none; transition: border-color .15s, box-shadow .15s; }
+input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
+input[type=datetime-local] { min-height: 48px; text-align: left; }
+textarea { min-height: 96px; resize: vertical; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cover { position: relative; margin-bottom: 10px; }
+.cover img { width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; display: block; }
+.keep { display: flex; gap: 10px; align-items: center; font-weight: 400; margin-top: 8px; cursor: pointer; }
+.keep input { width: 20px; height: 20px; flex: none; }
+input[type=file] { font: inherit; font-size: 14px; color: var(--muted); width: 100%; }
+input[type=file]::file-selector-button { font: inherit; font-weight: 500; border: 1.5px dashed var(--line); background: var(--field);
+  color: var(--ink); border-radius: 12px; padding: 10px 14px; margin-inline-end: 10px; cursor: pointer; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 8px;
+       background: var(--field); border: 1.5px solid var(--line); border-radius: 12px; }
+.seg label { justify-content: center; margin: 0; min-height: 40px; align-items: center; border-radius: 9px; color: var(--muted);
+             cursor: pointer; transition: background .15s, color .15s; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label:has(input:checked) { background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--ink);
+                                box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 700; }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.msg { border-radius: 14px; padding: 12px 16px; margin-bottom: 14px; background: var(--card); box-shadow: var(--shadow); }
+.msg.bad { color: var(--err); }
+.bar { position: fixed; inset: auto 0 0 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+       background: linear-gradient(to top, var(--bg) 70%, transparent); }
+.bar button { display: block; width: 100%; max-width: 488px; margin: 0 auto; font: inherit; font-size: 17px; font-weight: 700;
+              color: var(--accent-ink); background: var(--accent); border: 0; border-radius: 14px; padding: 15px; cursor: pointer;
+              box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 35%, transparent); }
+.bar button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.state { text-align: center; padding: 80px 20px; }
+.state .big { font-size: 56px; }
+.state h2 { font-size: 24px; margin: 10px 0 6px; }
+.state p { color: var(--muted); margin: 0; }
+</style>
+</head>
+<body>
+{% if not open %}
+<div class="wrap state"><div class="big">{{ '✅' if done else '⏳' }}</div><h2>{{ message or c.closed }}</h2></div>
+{% else %}
+<form class="wrap" method="post" enctype="multipart/form-data">
+  <header>
+    <h1>{{ c.title }}</h1>
+    <p class="intro">{{ c.intro }}</p>
+  </header>
+  {% if message %}<div class="msg bad" role="alert">{{ message }}</div>{% endif %}
+  <input type="hidden" name="count" value="{{ rows | length }}">
+  {% for idea in rows %}{% set i = loop.index0 %}
+  <section class="card" aria-labelledby="idea-{{ i }}">
+    <h2 id="idea-{{ i }}">{{ c.idea_label | replace('{n}', loop.index) }}</h2>
+    {% if idea.cover_path %}
+    <div class="cover">
+      <img src="/media/{{ idea.cover_path }}" alt="">
+      <label class="keep"><input type="checkbox" name="keep_cover_{{ i }}" value="{{ idea.cover_path }}" checked> {{ c.f_cover_keep }}</label>
+    </div>
+    {% endif %}
+    <div class="field">
+      <label for="title_{{ i }}">{{ c.f_title }}</label>
+      <input type="text" id="title_{{ i }}" name="title_{{ i }}" value="{{ idea.title or '' }}" maxlength="{{ max_title }}">
+    </div>
+    <div class="row field">
+      <div><label for="when_{{ i }}">{{ c.f_when }}</label>
+        <input type="text" id="when_{{ i }}" name="when_{{ i }}" value="{{ idea.when_text or '' }}" maxlength="{{ max_when }}"></div>
+      <div><label for="city_{{ i }}">{{ c.f_city }}</label>
+        <input type="text" id="city_{{ i }}" name="city_{{ i }}" value="{{ idea.city or '' }}" maxlength="{{ max_city }}"></div>
+    </div>
+    <div class="field">
+      <label for="description_{{ i }}">{{ c.f_description }}</label>
+      <textarea id="description_{{ i }}" name="description_{{ i }}" maxlength="{{ max_desc }}">{{ idea.description or '' }}</textarea>
+    </div>
+    <div class="field">
+      <label for="cover_{{ i }}">{{ c.f_cover }}</label>
+      <input type="file" id="cover_{{ i }}" name="cover_{{ i }}" accept="image/jpeg,image/png,image/webp">
+    </div>
+  </section>
+  {% endfor %}
+  <section class="card" aria-labelledby="where">
+    <h2 id="where">{{ c.f_mode }}</h2>
+    <div class="seg" role="radiogroup" aria-labelledby="where">
+      <label><input type="radio" name="mode" value="test" checked> {{ c.f_mode_test }}</label>
+      <label><input type="radio" name="mode" value="real"> {{ c.f_mode_real }}</label>
+    </div>
+    <div class="field">
+      <label for="at">{{ c.f_at }}</label>
+      <input type="datetime-local" id="at" name="at" value="{{ at_local }}" dir="ltr">
+    </div>
+  </section>
+  <div class="bar"><button type="submit">{{ c.submit }}</button></div>
+</form>
+{% endif %}
+</body>
+</html>

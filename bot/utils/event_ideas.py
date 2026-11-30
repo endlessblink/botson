@@ -254,6 +254,35 @@ def post_text(ideas: list[dict], *, extra: str | None = None, platform: str = "w
     return "\n".join(parts)
 
 
+def _cover_path(ideas: list[dict]) -> str | None:
+    """The post's picture: the first idea that has one (one picture per post)."""
+    for idea in ideas:
+        path = str(idea.get("cover_path") or "")
+        if path.startswith("covers/") and ".." not in path:
+            return path
+    return None
+
+
+def _cover_file(ideas: list[dict]):
+    from ..handlers.calendar import _media_dir
+
+    path = _cover_path(ideas)
+    full = _media_dir() / path if path else None
+    return full if full and full.exists() else None
+
+
+def _cover_url(ideas: list[dict]) -> str | None:
+    from .shared_events import _media_url
+
+    return _media_url(_cover_path(ideas)) if _cover_file(ideas) else None
+
+
+def _fits(text: str) -> bool:
+    from ..handlers.calendar import caption_fits
+
+    return caption_fits(text)
+
+
 def poll_spec(ideas: list[dict]) -> tuple[str, list[list], bool]:
     """(question, [[idea_id, option text, level], ...], several answers allowed) for the WhatsApp poll.
     Several ideas: one option per idea, several answers. One idea: its configured answers."""
@@ -313,10 +342,19 @@ async def publish(bot, db, mode: str | None, *, ideas: list[dict] | None = None)
             routing = await db.get_handler_routing("events_publish")
             topic = routing["play_topic_id"] if routing else None
         counts = await db.idea_interest_counts()
-        sent = await safe_send(bot, db, "send_message", chat_id=chat_id, message_thread_id=topic,
-                               text=post_text(ideas, extra=load_copy("event_ideas", "tg_hint"), platform="telegram"),
-                               parse_mode="HTML", reply_markup=telegram_markup(ideas, counts),
-                               disable_web_page_preview=True)
+        text = post_text(ideas, extra=load_copy("event_ideas", "tg_hint"), platform="telegram")
+        markup = telegram_markup(ideas, counts)
+        cover = _cover_file(ideas)
+        if cover and _fits(text):  # the picture with the post under it, and the buttons
+            with cover.open("rb") as f:
+                sent = await safe_send(bot, db, "send_photo", chat_id=chat_id, message_thread_id=topic, photo=f,
+                                       caption=text, parse_mode="HTML", reply_markup=markup)
+        else:
+            if cover:  # too long to sit under a picture: the picture first, then the post
+                with cover.open("rb") as f:
+                    await safe_send(bot, db, "send_photo", chat_id=chat_id, message_thread_id=topic, photo=f)
+            sent = await safe_send(bot, db, "send_message", chat_id=chat_id, message_thread_id=topic, text=text,
+                                   parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
         await db.save_idea_post(platform="telegram", target=tg_target, chat_id=str(chat_id),
                                 message_id=str(sent.message_id), poll_stanza=None,
                                 ideas=json.dumps([[i["id"], i["title"]] for i in ideas], ensure_ascii=False))
@@ -327,7 +365,18 @@ async def publish(bot, db, mode: str | None, *, ideas: list[dict] | None = None)
     try:
         chat = whatsapp_sender.resolve_chat_id(wa_target)
         question, options, multiple = poll_spec(ideas)
-        await whatsapp_sender.send_text(chat, post_text(ideas))
+        wa_text, cover_url = post_text(ideas), _cover_url(ideas)
+        if cover_url:  # the picture with the post as its caption (when it fits), then the poll
+            fits = _fits(wa_text)
+            try:
+                await whatsapp_sender.send_image(chat, cover_url, wa_text if fits else "")
+            except Exception:
+                logger.warning("event_ideas: WhatsApp picture failed, sending the text only", exc_info=True)
+                fits = False
+            if not fits:
+                await whatsapp_sender.send_text(chat, wa_text)
+        else:
+            await whatsapp_sender.send_text(chat, wa_text)
         poll_id = await whatsapp_sender.send_poll(chat, question, [o[1] for o in options], multiple=multiple)
         stanza = stanza_of(poll_id)
         if not stanza:
