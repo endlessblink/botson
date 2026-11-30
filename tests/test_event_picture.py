@@ -404,6 +404,7 @@ def fake_exec(monkeypatch, make):
     return seen
 
 
+@pytest.mark.real_cli_runner
 def test_codex_gets_the_picture_a_schema_no_tools_and_no_bot_secrets(monkeypatch):
     paths = {}
 
@@ -427,6 +428,7 @@ def test_codex_gets_the_picture_a_schema_no_tools_and_no_bot_secrets(monkeypatch
     assert not paths["tmp"].exists()  # the picture is gone
 
 
+@pytest.mark.real_cli_runner
 def test_claude_gets_the_picture_through_stdin_with_no_tools(monkeypatch):
     out = b'{"type":"system"}\n' + json.dumps({"type": "result", "is_error": False, "result": "{}"}).encode() + b"\n"
     seen = fake_exec(monkeypatch, lambda cmd: FakeProc(out))
@@ -438,6 +440,7 @@ def test_claude_gets_the_picture_through_stdin_with_no_tools(monkeypatch):
     assert not Path(seen["cwd"]).exists()
 
 
+@pytest.mark.real_cli_runner
 def test_cli_errors_and_timeouts_leave_no_picture_and_leak_no_output(monkeypatch):
     seen = fake_exec(monkeypatch, lambda cmd: FakeProc(b"SECRET", rc=1))
     with pytest.raises(ep.PictureReadError) as e:

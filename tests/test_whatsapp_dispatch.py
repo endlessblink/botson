@@ -200,8 +200,10 @@ class WhatsAppSummaryEndpointTests(unittest.IsolatedAsyncioTestCase):
 
         body = {"instructions": "סכמו", "lines": ["דנה: שלום", "רון: פיקניק ב-5"]}
         codex = AsyncMock(return_value=" • סיכום ")
+        claude = AsyncMock(return_value="never used")
         with patch.dict("os.environ", {"BOTSON_AGENT_API_TOKEN": "tok"}), \
-             patch.object(dashboard_app, "_generate_via_codex_cli", new=codex):
+             patch.object(dashboard_app, "_generate_via_codex_cli", new=codex), \
+             patch.object(dashboard_app, "_generate_via_cli", new=claude):
             with self.assertRaises(HTTPException) as ctx:
                 await dashboard_app.whatsapp_summary(self._req("wrong", body))
             self.assertEqual(ctx.exception.status_code, 401)
@@ -214,6 +216,7 @@ class WhatsAppSummaryEndpointTests(unittest.IsolatedAsyncioTestCase):
                 await dashboard_app.whatsapp_summary_status(started["job_id"], self._req("wrong", {}))
             self.assertEqual(ctx.exception.status_code, 401)
         self.assertEqual(result, {"job_id": started["job_id"], "status": "done", "summary": "• סיכום"})
+        claude.assert_not_awaited()  # Codex answered in time: no fallback
         prompt = codex.call_args.args[0]
         self.assertTrue(prompt.startswith("סכמו"))
         self.assertIn("רון: פיקניק ב-5", prompt)
@@ -224,7 +227,8 @@ class WhatsAppSummaryEndpointTests(unittest.IsolatedAsyncioTestCase):
         alert = AsyncMock(return_value=1)
         with patch.dict("os.environ", {"BOTSON_AGENT_API_TOKEN": "tok", "BOT_TOKEN": "123:test"}), \
              patch("bot.utils.admin_alerts.notify_admins", new=alert), \
-             patch.object(dashboard_app, "_generate_via_codex_cli", new=AsyncMock(side_effect=RuntimeError("down"))):
+             patch.object(dashboard_app, "_generate_via_codex_cli", new=AsyncMock(side_effect=RuntimeError("down"))), \
+             patch.object(dashboard_app, "_generate_via_cli", new=AsyncMock(side_effect=RuntimeError("down too"))):
             with self.assertRaises(HTTPException) as ctx:
                 await dashboard_app.whatsapp_summary(self._req("tok", {"instructions": "x", "lines": []}))
             self.assertEqual(ctx.exception.status_code, 400)
@@ -235,6 +239,9 @@ class WhatsAppSummaryEndpointTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["status"], "failed")
             self.assertNotIn("summary", result)
             alert.assert_awaited_once()  # operator hears about it; members only see a light line
+            reason = alert.await_args.args[1]
+            self.assertIn("codex", reason)
+            self.assertIn("claude", reason)  # both providers, with their times
             with self.assertRaises(HTTPException) as ctx:
                 await dashboard_app.whatsapp_summary_status("nope", self._req("tok", {}))
             self.assertEqual(ctx.exception.status_code, 404)

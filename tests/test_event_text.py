@@ -91,6 +91,7 @@ def test_the_reader_gets_the_message_as_content_and_is_told_to_never_guess(monke
     assert "event_date" not in fields and "event_time" not in fields  # failed checks are dropped, never guessed
 
 
+@pytest.mark.real_cli_runner
 def test_codex_without_a_picture_gets_no_image_flag(monkeypatch):
     cmds = []
 

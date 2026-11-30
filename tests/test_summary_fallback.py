@@ -102,6 +102,7 @@ def wrapper(tmp_path):
     return script, pidfile
 
 
+@pytest.mark.real_cli_runner
 def test_a_codex_timeout_kills_the_child_too(monkeypatch, wrapper, tmp_path):
     script, pidfile = wrapper
     monkeypatch.setattr(dash, "_codex_binary_path", lambda: str(script))
@@ -115,6 +116,7 @@ def test_a_codex_timeout_kills_the_child_too(monkeypatch, wrapper, tmp_path):
     assert not _alive(child), "the CLI's child kept running after the timeout"
 
 
+@pytest.mark.real_cli_runner
 def test_a_claude_timeout_kills_the_child_too(monkeypatch, wrapper):
     script, pidfile = wrapper
     real = asyncio.create_subprocess_exec
