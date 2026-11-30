@@ -323,7 +323,15 @@ def preview(ideas: list[dict], dropped: int = 0, at: datetime | None = None) -> 
     from .event_ideas import post_text
     from .idea_schedule import when_text
 
-    parts = [load_copy("event_ideas", "chat_preview_intro"), "", post_text(ideas)]
+    from .event_ideas import poll_spec
+
+    question, options, _several = poll_spec(ideas)
+    poll = [load_copy("event_ideas", "chat_preview_poll", question=question),
+            *(load_copy("event_ideas", "chat_preview_option", text=o[1]) for o in options)]
+    parts = [load_copy("event_ideas", "chat_preview_intro"), "", post_text(ideas), "", *poll]
+    if len(ideas) > 1:  # only for him: the numbers his fixes use ("תוריד את 2"); the post has none
+        parts += ["", load_copy("event_ideas", "chat_preview_numbers", list=load_copy(
+            "event_ideas", "chat_preview_numbers_sep").join(f"{n} {i['title']}" for n, i in enumerate(ideas, 1)))]
     if dropped:
         parts += ["", load_copy("event_ideas", "chat_too_many", n=_max(), dropped=dropped)]
     parts += ["", load_copy("event_ideas", "chat_when_line", when=when_text(at)) if at

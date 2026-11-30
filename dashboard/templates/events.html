@@ -276,6 +276,7 @@
                         {% for src in ['telegram', 'whatsapp', 'site'] %}{% if i.names[src] %}
                         <div class="text-xs text-[#d4d4d8]"><span class="text-[#71717a]">{{ ic['src_' ~ src] }}:</span> {{ i.names[src] | map('default', ic.unnamed, true) | join(', ') }}</div>
                         {% endif %}{% endfor %}
+                        {% if i.maybe %}<div class="text-xs text-[#d4d4d8]"><span class="text-[#71717a]">{{ ic.maybe_label }}:</span> {{ i.maybe | map('default', ic.unnamed, true) | join(', ') }}</div>{% endif %}
                         {% if not i.total %}<div class="text-xs text-[#71717a]">{{ ic.nobody }}</div>{% endif %}
                     </div>
                 </div>

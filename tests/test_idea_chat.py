@@ -64,7 +64,7 @@ def test_the_preview_is_exactly_the_post_and_nothing_is_saved_before_the_answer(
         r = await say(db, NOAM)
         ideas = idea_chat.ideas_in_request(NOAM)
         assert r["status"] == "reply" and event_ideas.post_text(ideas) in r["text"]
-        assert "1. הליכה בגורדון · ביום שישי" in r["text"] and "3. טיול לירושלים" in r["text"]
+        assert "*הליכה בגורדון* · ביום שישי" in r["text"] and "*טיול לירושלים*" in r["text"]
         assert [a for _, a in r["buttons"]] == ["test", "real", "cancel"]
         assert await db.list_event_ideas() == [] and sent == [] and not poll.await_count
     run(tmp_path, body)
@@ -132,7 +132,7 @@ def test_no_ideas_in_the_message_asks_once(tmp_path, monkeypatch):
     async def body(db):
         assert (await say(db, "סקר עניין"))["text"] == load_copy("event_ideas", "chat_ask_ideas")
         r = await say(db, "ערב קריוקי\nפיקניק בפארק")
-        assert "1. ערב קריוקי" in r["text"] and "2. פיקניק בפארק" in r["text"]
+        assert "*ערב קריוקי*" in r["text"] and "*פיקניק בפארק*" in r["text"]
         assert (await say(db, "סקר עניין"))["text"] == load_copy("event_ideas", "chat_ask_ideas")
         assert (await say(db, "   "))["text"] == load_copy("event_ideas", "chat_no_ideas")  # once, then it stops
         assert await say(db, "סתם הודעה") == idea_chat.NOT_OURS
@@ -146,7 +146,7 @@ def test_too_many_ideas_are_cut_to_the_limit_and_said(tmp_path, monkeypatch):
     async def body(db):
         r = await say(db, "סקר עניין: " + ", ".join(f"רעיון {i}" for i in range(limit + 2)))
         assert load_copy("event_ideas", "chat_too_many", n=limit, dropped=2) in r["text"]
-        assert f"{limit}. רעיון {limit - 1}" in r["text"] and f"רעיון {limit}" not in r["text"].split("\n\n")[1]
+        assert f"*רעיון {limit - 1}*" in r["text"] and f"*רעיון {limit}*" not in r["text"]
     run(tmp_path, body)
 
 
@@ -188,7 +188,7 @@ def test_botty_endpoint_is_for_the_operator_in_private_only(tmp_path, monkeypatc
 
     async def body(db):
         r = await dash.agent_idea_chat(_req({"chat_id": OP, "requester": OP, "operator": True, "text": NOAM}), db)
-        assert r["status"] == "reply" and "1. הליכה בגורדון" in r["text"]
+        assert r["status"] == "reply" and "*הליכה בגורדון*" in r["text"]
         plain = await dash.agent_idea_chat(_req({"chat_id": "2@lid", "requester": "2@lid", "operator": True, "text": "היי"}), db)
         assert plain == idea_chat.NOT_OURS
         for payload, code in (({"chat_id": "5@lid", "requester": "5@lid", "operator": False, "text": NOAM}, 403),
@@ -223,7 +223,7 @@ def test_telegram_admin_gets_the_preview_with_buttons_and_a_button_publishes(tmp
         u = update(NOAM)
         await event_requests.handle_event_request(u, ctx(db))
         args, kw = u.effective_message.reply_text.await_args
-        assert "1. הליכה בגורדון" in args[0]
+        assert "*הליכה בגורדון*" in args[0]
         assert [b[0].callback_data for b in kw["reply_markup"].inline_keyboard] == ["ideachat_test", "ideachat_real", "ideachat_cancel"]
         assert sent == []
         msg = SimpleNamespace(chat=SimpleNamespace(type="private"), reply_text=AsyncMock())
@@ -276,8 +276,8 @@ def test_noams_pub_quiz_message_is_one_idea_with_its_details(tmp_path, monkeypat
 
     async def body(db):
         r = await say(db, PUB)
-        assert "1. פאב קוויז · 15.12 · תל אביב" in r["text"] and "עד 6 שחקנים" in r["text"]
-        assert "2. " not in r["text"]
+        assert "*פאב קוויז* · 15.12 · תל אביב" in r["text"] and "עד 6 שחקנים" in r["text"]
+        assert "1. " not in r["text"] and "http" not in r["text"]
     run(tmp_path, body)
 
 
@@ -317,7 +317,86 @@ def test_the_description_goes_out_with_the_post(tmp_path, monkeypatch):
         await say(db, PUB)
         await say(db, "בדיקה")
         assert "עד 6 שחקנים" in sent[0][1]["text"] and "עד 6 שחקנים" in text.await_args.args[1]
-        assert poll.await_args.args[2] == ["פאב קוויז"]
+        assert poll.await_args.args[2] == [o["text"] for o in event_ideas.cfg()["one_idea_poll"]]
         (saved,) = await db.list_event_ideas()
         assert saved["city"] == "תל אביב" and saved["when_text"] == "15.12" and "60" in saved["description"]
+    run(tmp_path, body)
+
+
+# ── the group post: no numbers, bold titles, a few emoji, no link, the vote in the group ──
+
+def _emoji(text):
+    return sum(1 for ch in text if 0x1F300 <= ord(ch) <= 0x1FAFF or 0x2600 <= ord(ch) <= 0x27BF)
+
+
+def test_the_pub_quiz_post_is_one_question_with_its_own_poll(tmp_path, monkeypatch):
+    sent, text, poll = fakes(monkeypatch)
+
+    async def body(db):
+        r = await say(db, PUB)
+        (idea,) = idea_chat.ideas_in_request(PUB)
+        options = [o["text"] for o in event_ideas.cfg()["one_idea_poll"]]
+        assert load_copy("event_ideas", "post_intro_one") in r["text"]
+        assert load_copy("event_ideas", "wa_poll_question_one") in r["text"]
+        assert all(load_copy("event_ideas", "chat_preview_option", text=o) in r["text"] for o in options)
+        assert "http" not in r["text"] and load_copy("event_ideas", "chat_preview_numbers", list="x")[:8] not in r["text"]
+        await say(db, "בדיקה")
+        wa = text.await_args.args[1]
+        assert wa == event_ideas.post_text([idea])  # exactly what the preview showed
+        assert "*פאב קוויז*" in wa and "1." not in wa and "http" not in wa and 1 <= _emoji(wa + load_copy("event_ideas", "wa_poll_question_one")) <= 3
+        assert poll.await_args.args[1] == load_copy("event_ideas", "wa_poll_question_one")
+        assert poll.await_args.args[2] == options and poll.await_args.kwargs == {"multiple": False}
+        tg = sent[0][1]
+        assert "http" not in tg["text"] and "<b>פאב קוויז</b>" in tg["text"] and tg["parse_mode"] == "HTML"
+        assert "&quot;" in tg["text"] or "ש\"ח" not in tg["text"]  # escaped for HTML
+    run(tmp_path, body)
+
+
+def test_three_ideas_are_a_multi_answer_poll_without_a_link(tmp_path, monkeypatch):
+    sent, text, poll = fakes(monkeypatch)
+
+    async def body(db):
+        r = await say(db, NOAM)
+        assert load_copy("event_ideas", "chat_preview_numbers", list="1 הליכה בגורדון · 2 ערב משחקי קופסה · 3 טיול לירושלים") in r["text"]
+        await say(db, "אמיתי")
+        wa = text.await_args.args[1]
+        assert "http" not in wa and "1." not in wa and "*ערב משחקי קופסה*" in wa and 1 <= _emoji(wa) <= 3
+        assert poll.await_args.args[2] == ["הליכה בגורדון", "ערב משחקי קופסה", "טיול לירושלים"]
+        assert poll.await_args.kwargs == {"multiple": True} and "http" not in sent[0][1]["text"]
+    run(tmp_path, body)
+
+
+def test_one_idea_votes_count_in_and_maybe_apart_and_no_removes(tmp_path, monkeypatch):
+    fakes(monkeypatch)
+
+    async def body(db):
+        await say(db, PUB)
+        await say(db, "בדיקה")
+        post = await db.get_idea_post(poll_stanza="POLL9")
+        yes, maybe, no = [o["text"] for o in event_ideas.cfg()["one_idea_poll"]]
+        (iid,) = [i["id"] for i in await db.list_event_ideas()]
+        assert await event_ideas.whatsapp_vote(db, post, "a@lid", [yes], "דנה") == [iid]
+        await event_ideas.whatsapp_vote(db, post, "b@lid", [maybe], "רון")
+        await event_ideas.whatsapp_vote(db, post, "c@lid", [no], "גל")
+        (row,) = await event_ideas.summary(db)
+        assert row["names"]["whatsapp"] == ["דנה"] and row["maybe"] == ["רון"] and row["total"] == 1
+        assert (await db.idea_interest_counts()) == {iid: 1}
+        await event_ideas.whatsapp_vote(db, post, "b@lid", [yes], "רון")  # changed his mind
+        (row,) = await event_ideas.summary(db)
+        assert sorted(row["names"]["whatsapp"]) == ["דנה", "רון"] and row["maybe"] == []
+        await event_ideas.whatsapp_vote(db, post, "a@lid", [], "דנה")  # took the vote back
+        assert (await event_ideas.summary(db))[0]["names"]["whatsapp"] == ["רון"]
+    run(tmp_path, body)
+
+
+def test_several_idea_votes_still_land_per_idea(tmp_path, monkeypatch):
+    fakes(monkeypatch)
+
+    async def body(db):
+        await say(db, NOAM)
+        await say(db, "בדיקה")
+        post = await db.get_idea_post(poll_stanza="POLL9")
+        ids = [i["id"] for i in await db.list_event_ideas()]
+        assert await event_ideas.whatsapp_vote(db, post, "a@lid", ["הליכה בגורדון", "טיול לירושלים"], "דנה") == [ids[0], ids[2]]
+        assert (await db.idea_interest_counts()) == {ids[0]: 1, ids[2]: 1}
     run(tmp_path, body)

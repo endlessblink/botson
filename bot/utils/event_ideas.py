@@ -158,16 +158,20 @@ async def answered_by_browser(db, token: str | None) -> set[int]:
 
 
 async def summary(db) -> list[dict]:
-    """For the Events page: every idea with its total and the names by source."""
+    """For the Events page: every idea with its total and the names by source ("maybe" kept apart)."""
     rows = await db.list_idea_interest()
     by_idea: dict[int, dict[str, list[str]]] = defaultdict(lambda: {s: [] for s in SOURCES})
+    maybe: dict[int, list[str]] = defaultdict(list)
     for r in rows:
-        if r["source"] in SOURCES:
+        if r.get("level") == "maybe":
+            maybe[int(r["idea_id"])].append(r.get("name") or "")
+        elif r["source"] in SOURCES:
             by_idea[int(r["idea_id"])][r["source"]].append(r.get("name") or "")
     out = []
     for idea in await db.list_event_ideas():
         names = by_idea[idea["id"]]
-        out.append({**idea, "place": place_text(idea), "names": names, "total": sum(len(v) for v in names.values())})
+        out.append({**idea, "place": place_text(idea), "names": names, "maybe": maybe[idea["id"]],
+                    "total": sum(len(v) for v in names.values())})
     return out
 
 
@@ -194,14 +198,18 @@ async def toggle_from_telegram(db, idea_id: int, user_id: int, name: str) -> str
 
 async def whatsapp_vote(db, post: dict, voter: str, options: list[str], name: str | None = None) -> list[int]:
     """A WhatsApp poll answer: `options` is the voter's whole current choice in that poll.
-    Ideas chosen are added, ideas of that poll no longer chosen are removed. Returns the chosen ids."""
-    mapping = {str(text): int(idea_id) for idea_id, text in json.loads(post["ideas"])}
-    chosen = {mapping[o] for o in (str(x).strip() for x in options) if o in mapping}
-    for idea_id in mapping.values():
+    Ideas chosen are added, ideas of that poll no longer chosen are removed. Returns the chosen ids.
+    A one-idea poll's options carry a level: "yes", "maybe" (kept apart) or "no" (not interested)."""
+    entries = json.loads(post["ideas"])
+    mapping = {str(e[1]): (int(e[0]), e[2] if len(e) > 2 else "yes") for e in entries}
+    picked = {mapping[o] for o in (str(x).strip() for x in options) if o in mapping}
+    chosen = {idea_id: level for idea_id, level in picked if level in ("yes", "maybe")}
+    for idea_id in {int(e[0]) for e in entries}:
         if idea_id in chosen:
             idea = await db.get_event_idea(idea_id)
             if idea and idea["status"] == "open":
-                await db.add_idea_interest(idea_id, "whatsapp", voter, name)
+                await db.add_idea_interest(idea_id, "whatsapp", voter, name,
+                                           level="maybe" if chosen[idea_id] == "maybe" else None)
         else:
             await db.remove_idea_interest(idea_id, "whatsapp", voter)
     return sorted(chosen)
@@ -216,25 +224,44 @@ def section_url() -> str | None:
     return f"{url}#ideas" if url else None
 
 
-def _lines(ideas: list[dict]) -> list[str]:
+def _lines(ideas: list[dict], platform: str) -> list[str]:
+    """Each idea: its title in bold (WhatsApp *...*, Telegram HTML), when and place, its description."""
+    import html
+
+    esc = html.escape if platform == "telegram" else (lambda t: t)
     out = []
-    for n, idea in enumerate(ideas, 1):
-        details = "".join(load_copy("event_ideas", "post_detail", text=t)
+    for idea in ideas:
+        details = "".join(load_copy("event_ideas", "post_detail", text=esc(t))
                           for t in (idea.get("when_text"), place_text(idea)) if t)
-        out.append(load_copy("event_ideas", "post_line", n=n, title=idea["title"], details=details))
+        title = load_copy("event_ideas", f"post_title_{platform}", title=esc(idea["title"]))
+        if out:
+            out.append("")
+        out.append(load_copy("event_ideas", "post_line", title=title, details=details))
         if idea.get("description"):
-            out.append(load_copy("event_ideas", "post_description", text=idea["description"]))
+            out.append(load_copy("event_ideas", "post_description", text=esc(idea["description"])))
     return out
 
 
-def post_text(ideas: list[dict], *, extra: str | None = None) -> str:
-    parts = [load_copy("event_ideas", "post_intro"), "", *_lines(ideas)]
+def post_text(ideas: list[dict], *, extra: str | None = None, platform: str = "whatsapp") -> str:
+    """The group post. No site link: people answer right there (the WhatsApp poll, Telegram's buttons).
+    One idea is not a list, so it gets its own intro. Telegram's text is HTML (escaped)."""
+    import html
+
+    intro = load_copy("event_ideas", "post_intro_one" if len(ideas) == 1 else "post_intro")
+    parts = [intro, "", *_lines(ideas, platform)]
     if extra:
-        parts += ["", extra]
-    url = section_url()
-    if url:
-        parts += ["", load_copy("event_ideas", "post_link", url=url)]
+        parts += ["", html.escape(extra) if platform == "telegram" else extra]
     return "\n".join(parts)
+
+
+def poll_spec(ideas: list[dict]) -> tuple[str, list[list], bool]:
+    """(question, [[idea_id, option text, level], ...], several answers allowed) for the WhatsApp poll.
+    Several ideas: one option per idea, several answers. One idea: its configured answers."""
+    if len(ideas) == 1:
+        options = [[ideas[0].get("id"), str(o["text"]), str(o.get("counts") or "no")]
+                   for o in cfg().get("one_idea_poll") or []]
+        return load_copy("event_ideas", "wa_poll_question_one"), options, False
+    return load_copy("event_ideas", "wa_poll_question"), [[i, t, "yes"] for i, t in poll_options(ideas)], True
 
 
 def telegram_markup(ideas: list[dict], counts: dict[int, int]):
@@ -260,7 +287,7 @@ def poll_options(ideas: list[dict]) -> list[list]:
         while text in seen:
             text, k = f"{base} ({k})", k + 1
         seen.add(text)
-        out.append([idea["id"], text])
+        out.append([idea.get("id"), text])
     return out
 
 
@@ -287,8 +314,9 @@ async def publish(bot, db, mode: str | None, *, ideas: list[dict] | None = None)
             topic = routing["play_topic_id"] if routing else None
         counts = await db.idea_interest_counts()
         sent = await safe_send(bot, db, "send_message", chat_id=chat_id, message_thread_id=topic,
-                               text=post_text(ideas, extra=load_copy("event_ideas", "tg_hint")),
-                               reply_markup=telegram_markup(ideas, counts), disable_web_page_preview=True)
+                               text=post_text(ideas, extra=load_copy("event_ideas", "tg_hint"), platform="telegram"),
+                               parse_mode="HTML", reply_markup=telegram_markup(ideas, counts),
+                               disable_web_page_preview=True)
         await db.save_idea_post(platform="telegram", target=tg_target, chat_id=str(chat_id),
                                 message_id=str(sent.message_id), poll_stanza=None,
                                 ideas=json.dumps([[i["id"], i["title"]] for i in ideas], ensure_ascii=False))
@@ -298,10 +326,9 @@ async def publish(bot, db, mode: str | None, *, ideas: list[dict] | None = None)
         result.update(status="partial", telegram=str(exc)[:200])
     try:
         chat = whatsapp_sender.resolve_chat_id(wa_target)
-        options = poll_options(ideas)
+        question, options, multiple = poll_spec(ideas)
         await whatsapp_sender.send_text(chat, post_text(ideas))
-        poll_id = await whatsapp_sender.send_poll(chat, load_copy("event_ideas", "wa_poll_question"),
-                                                  [t for _, t in options], multiple=True)
+        poll_id = await whatsapp_sender.send_poll(chat, question, [o[1] for o in options], multiple=multiple)
         stanza = stanza_of(poll_id)
         if not stanza:
             raise RuntimeError("WhatsApp did not return a poll id")

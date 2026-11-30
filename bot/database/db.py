@@ -124,6 +124,8 @@ class Database:
             # An interest check the operator started in a private chat, waiting for his ideas or his answer.
             "CREATE TABLE IF NOT EXISTS idea_chat_pending (platform TEXT NOT NULL, user_id TEXT NOT NULL, "
             "stage TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (platform, user_id))",
+            # "maybe" from a one-idea WhatsApp poll; empty = interested.
+            "ALTER TABLE event_idea_interest ADD COLUMN level TEXT",
             "CREATE TABLE IF NOT EXISTS event_idea_posts (id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL, "
             "target TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT, poll_stanza TEXT, ideas TEXT NOT NULL, created_at TEXT)",
             "CREATE TABLE IF NOT EXISTS event_whatsapp_rsvps (event_id INTEGER NOT NULL, voter_id TEXT NOT NULL, status TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (event_id, voter_id))",
@@ -1209,13 +1211,18 @@ class Database:
         async with self._db.execute(sql + " ORDER BY id", args) as cursor:
             return [dict(r) for r in await cursor.fetchall()]
 
-    async def add_idea_interest(self, idea_id: int, source: str, person: str, name: str | None) -> bool:
+    async def add_idea_interest(self, idea_id: int, source: str, person: str, name: str | None,
+                                level: str | None = None) -> bool:
         """True when this is a new answer; the same person on the same platform counts once."""
         async with self._db.execute(
-            "INSERT OR IGNORE INTO event_idea_interest (idea_id, source, person, name, created_at) VALUES (?, ?, ?, ?, ?)",
-            (idea_id, source, str(person), name, datetime.now(timezone.utc).isoformat()),
+            "INSERT OR IGNORE INTO event_idea_interest (idea_id, source, person, name, created_at, level) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (idea_id, source, str(person), name, datetime.now(timezone.utc).isoformat(), level),
         ) as cursor:
             added = cursor.rowcount > 0
+        if not added:  # a changed answer ("maybe" -> "yes") replaces the earlier one
+            await self._db.execute("UPDATE event_idea_interest SET level = ? WHERE idea_id = ? AND source = ? AND person = ?",
+                                   (level, idea_id, source, str(person)))
         if not added and name:
             await self._db.execute("UPDATE event_idea_interest SET name = ? WHERE idea_id = ? AND source = ? AND person = ?",
                                    (name, idea_id, source, str(person)))
@@ -1237,7 +1244,8 @@ class Database:
             return [dict(r) for r in await cursor.fetchall()]
 
     async def idea_interest_counts(self) -> dict[int, int]:
-        async with self._db.execute("SELECT idea_id, COUNT(*) FROM event_idea_interest GROUP BY idea_id") as cursor:
+        async with self._db.execute("SELECT idea_id, COUNT(*) FROM event_idea_interest "
+                                    "WHERE level IS NULL OR level != 'maybe' GROUP BY idea_id") as cursor:
             return {int(r[0]): int(r[1]) for r in await cursor.fetchall()}
 
     async def save_idea_post(self, *, platform: str, target: str, chat_id: str, message_id: str | None,

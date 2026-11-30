@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -90,7 +91,7 @@ def test_a_time_in_the_request_shows_in_the_preview_and_his_answer_schedules_it(
         r = await say(db, f"סקר עניין מחר ב12: {IDEAS}")
         when = idea_schedule.when_text(datetime(2026, 11, 30, 12, 0, tzinfo=IL))
         assert load_copy("event_ideas", "chat_when_line", when=when) in r["text"]
-        assert "1. הליכה בגורדון" in r["text"] and when.endswith("12:00") and "30.11" in when
+        assert "*הליכה בגורדון*" in r["text"] and when.endswith("12:00") and "30.11" in when
         done = await say(db, "אמיתי")
         assert done["text"] == load_copy("event_ideas", "chat_scheduled", n=2, when=when,
                                          where=load_copy("event_ideas", "chat_where_real"))
@@ -113,7 +114,7 @@ def test_the_time_can_come_with_the_answer_or_on_its_own(tmp_path, monkeypatch, 
                                               where=load_copy("event_ideas", "chat_where_test"))[:8])
         await say(db, f"סקר עניין: {IDEAS}", user="op2")
         again = await say(db, "היום ב20:30", user="op2")  # just a time: the same preview, now with the hour
-        assert "20:30" in again["text"] and "1. הליכה בגורדון" in again["text"]
+        assert "20:30" in again["text"] and "*הליכה בגורדון*" in again["text"]
         assert len(await db.list_scheduled_by_type("idea_check")) == 1  # still waiting for his answer
     run(tmp_path, body)
 
@@ -297,7 +298,8 @@ THREE = "סקר עניין מחר ב12: הליכה בגורדון, ערב משח
 
 
 def titles(text):
-    return [ln.split(". ", 1)[1].split(" · ")[0] for ln in text.split("\n") if ln[:1].isdigit() and ". " in ln]
+    """The bold idea titles of the post part of a preview (the post has no numbers)."""
+    return re.findall(r"^\*([^*]+)\*", text, re.M)
 
 
 @pytest.mark.parametrize("fix,want_titles,want_time", [

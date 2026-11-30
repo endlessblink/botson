@@ -103,6 +103,12 @@ event_ideas:
   site_rate_limit_per_hour: 20  # site answers from one address per hour
   cookie_days: 365            # one answer per idea per browser, remembered this long
   max_published: 10           # ideas in one group post (a WhatsApp poll takes at most 12 options)
+  # One idea is asked as a question, not a list: the WhatsApp poll gets these answers.
+  # counts: yes = interested, maybe = kept apart on the Events page, no = not counted.
+  one_idea_poll:
+    - {text: "אני בפנים", counts: "yes"}
+    - {text: "אולי", counts: "maybe"}
+    - {text: "לא הפעם", counts: "no"}
   # The operator starts an interest check in a private chat (Telegram with Botson, WhatsApp
   # with Botty): "סקר עניין: הליכה בגורדון ביום שישי, ערב משחקי קופסה, טיול לירושלים".
   # Recognised by words, no AI: a start word alone, or a check word together with an interest word.
@@ -656,8 +662,12 @@ copy:
     err_closed: "הרעיון הזה כבר סגור"
     err_generic: "משהו לא עבד. נסו שוב"
     # Group posts (Telegram and WhatsApp, only when the operator publishes)
-    post_intro: "יש לנו כמה רעיונות לאירועים. מה מעניין אתכם? אפשר לבחור כמה."
-    post_line: "{n}. {title}{details}"
+    # The group post: 1-3 emoji in all, none per line, no link (people answer right in the group).
+    post_intro: "💡 יש לנו כמה רעיונות לאירועים. מה מעניין אתכם? אפשר לבחור כמה."
+    post_intro_one: "💡 חושבים לעשות את זה. מי היה בא?"
+    post_line: "{title}{details}"
+    post_title_whatsapp: "*{title}*"
+    post_title_telegram: "<b>{title}</b>"
     post_detail: " · {text}"
     post_description: "   {text}"
     post_link: "כל הרעיונות באתר: {url}"
@@ -668,10 +678,15 @@ copy:
     tg_removed: "הורדנו אותך מהרשימה"
     tg_closed: "הרעיון הזה כבר סגור"
     wa_poll_question: "מה מעניין אתכם? אפשר לבחור כמה"
+    wa_poll_question_one: "מי בא? 🙋"
     # Interest check from a private chat with the operator. {where} = chat_where_test / chat_where_real.
     chat_ask_ideas: "על אילו רעיונות לשאול? כתבו אותם בהודעה אחת, כל רעיון בשורה או עם פסיק ביניהם."
     chat_no_ideas: "לא מצאתי רעיונות בהודעה, אז לא נשלח כלום. אפשר לכתוב שוב: סקר עניין: רעיון, רעיון."
     chat_preview_intro: "ככה זה ייראה בקבוצות:"
+    chat_preview_poll: "ואחריו סקר בוואטסאפ: {question}"
+    chat_preview_option: "◽ {text}"
+    chat_preview_numbers: "לתיקון לפי מספר: {list}"
+    chat_preview_numbers_sep: " · "
     chat_too_many: "נכנסים עד {n} רעיונות בסקר אחד, אז {dropped} האחרונים לא נכנסו."
     chat_where: "לאן לשלוח? כתבו בדיקה (לקבוצות הבדיקה), אמיתי (לקבוצות האמיתיות) או ביטול."
     chat_answer_hint: "צריך רק מילה אחת: בדיקה, אמיתי או ביטול."
@@ -747,6 +762,7 @@ copy:
     src_telegram: "טלגרם"
     src_whatsapp: "וואטסאפ"
     src_site: "אתר"
+    maybe_label: "אולי"
     nobody: "עוד אף אחד"
     unnamed: "בלי שם"
   community_page:

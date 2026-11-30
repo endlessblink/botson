@@ -325,9 +325,9 @@ def test_nothing_is_sent_until_publish_and_then_both_groups_get_one_post(tmp_pat
         assert r["status"] == "ok"
         (method, kw), = sent
         assert method == "send_message" and kw["chat_id"] == MAIN and kw["message_thread_id"] == TOPIC
-        assert "https://botson.example/welcome#ideas" in kw["text"] and "ערב א" in kw["text"]
+        assert "http" not in kw["text"] and "<b>ערב א</b>" in kw["text"] and kw["parse_mode"] == "HTML"
         assert [row[0].callback_data for row in kw["reply_markup"].inline_keyboard] == ["idea_1", "idea_2"]
-        assert text.await_args.args[0] == WA_MAIN and "https://botson.example/welcome#ideas" in text.await_args.args[1]
+        assert text.await_args.args[0] == WA_MAIN and "http" not in text.await_args.args[1] and "*ערב א*" in text.await_args.args[1]
         assert poll.await_args.args[0] == WA_MAIN and poll.await_args.args[2] == ["ערב א", "ערב ב"]
         assert poll.await_args.kwargs == {"multiple": True}
         assert (await db.get_idea_post(poll_stanza="POLL9"))["target"] == "whatsapp"
