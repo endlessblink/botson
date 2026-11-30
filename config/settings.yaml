@@ -113,6 +113,16 @@ event_ideas:
     hint_max_words: 3         # a short unclear reply to the preview gets a reminder; longer messages pass by
     word_prefixes: "ובלהשכ"    # one-letter prefixes a single word may carry ("לעניין", "בעניין")
     start_words: ["סקר עניין", "בדיקת עניין", "סקר רעיונות", "רעיונות לאירועים"]
+    # How he naturally asks ("אני רוצה לעשות סקר על פאב קוויז: ..."). A start phrase or check word
+    # counts only within the first start_within_words words, so an event text that mentions a poll
+    # in passing is not taken for a request.
+    start_within_words: 5
+    natural_start_words: ["סקר על", "סקר בנושא", "סקר לגבי", "לעשות סקר", "רוצה לעשות סקר", "נעשה סקר", "סקר ל", "מי מתעניין ב", "מי מתעניינים ב", "מי מתעניינת ב"]
+    # The subject named in the request itself becomes the idea's title: "סקר על X" -> X.
+    topic_words: ["סקר על", "סקר בנושא", "סקר לגבי", "סקר ל", "עניין ב", "מתעניין ב", "מתעניינים ב", "מתעניינת ב"]
+    list_item_max_words: 5     # comma items longer than this mean one described idea, not a list
+    title_max_words: 6         # a described idea with no named subject: its first words become the title
+    city_aliases: {"ת\"א": "תל אביב", "ת״א": "תל אביב", "תל-אביב": "תל אביב", "י-ם": "ירושלים", "ב\"ש": "באר שבע", "ב״ש": "באר שבע", "ראשל\"צ": "ראשון לציון", "פ\"ת": "פתח תקווה"}
     check_words: ["לבדוק", "בודק", "בודקת", "נבדוק", "לשאול", "לסקר", "סקר"]
     interest_words: ["עניין", "מתעניין", "מתעניינים", "מי בא", "מי רוצה"]
     # "Who is interested so far?" A results word alone, or an asking word with an interest word.
@@ -649,6 +659,7 @@ copy:
     post_intro: "יש לנו כמה רעיונות לאירועים. מה מעניין אתכם? אפשר לבחור כמה."
     post_line: "{n}. {title}{details}"
     post_detail: " · {text}"
+    post_description: "   {text}"
     post_link: "כל הרעיונות באתר: {url}"
     tg_hint: "לחצו על מה שמעניין אתכם. לחיצה נוספת מבטלת."
     tg_button: "🙋 {title}"

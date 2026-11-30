@@ -260,3 +260,64 @@ def test_telegram_trusted_link_still_works_for_the_admin(tmp_path, monkeypatch):
         await event_requests.handle_event_request(u, ctx(db))
         assert "events#" in u.effective_message.reply_text.await_args.args[0]
     run(tmp_path, body)
+
+
+# ── one described idea (Noam's first real try, 2026-11-30) ──
+
+PUB = 'אני רוצה לעשות סקר על פאב קוויז: תחרות טריוויה בין קבוצות שנערכת בפאב באווירה מדהימה, בר גיורא בת"א. עולה 60 ש"ח, 15.12 עד 6 שחקנים'
+
+
+def test_noams_pub_quiz_message_is_one_idea_with_its_details(tmp_path, monkeypatch):
+    fakes(monkeypatch)
+    assert idea_chat.asks_to_start(PUB)
+    (idea,) = idea_chat.ideas_in_request(PUB)
+    assert idea["title"] == "פאב קוויז" and idea["when_text"] == "15.12" and idea["city"] == "תל אביב"
+    assert '60 ש"ח' in idea["description"] and "עד 6 שחקנים" in idea["description"]
+
+    async def body(db):
+        r = await say(db, PUB)
+        assert "1. פאב קוויז · 15.12 · תל אביב" in r["text"] and "עד 6 שחקנים" in r["text"]
+        assert "2. " not in r["text"]
+    run(tmp_path, body)
+
+
+@pytest.mark.parametrize("text,title", [
+    ("סקר על ערב קריוקי", "ערב קריוקי"),
+    ("רוצה לעשות סקר על סדנת קרמיקה: בסטודיו בחיפה, 80 ש\"ח", "סדנת קרמיקה"),
+    ("סקר לטיול זריחה במצדה", "טיול זריחה במצדה"),
+    ("לבדוק אם יש עניין בערב סרטים בבית", "ערב סרטים בבית"),
+    ("מי מתעניין בפיקניק בפארק הירקון?", "פיקניק בפארק הירקון"),
+])
+def test_the_natural_ways_of_asking(text, title):
+    assert idea_chat.asks_to_start(text), text
+    assert [i["title"] for i in idea_chat.ideas_in_request(text)] == [title]
+
+
+@pytest.mark.parametrize("text", [
+    "ערב משחקי קופסה אצלי ביום חמישי ב-20:00, בסוף נעשה סקר על המשחק הבא",
+    "מפגש בפארק ביום שישי, מביאים אוכל. מי שרוצה לעשות סקר על המקום הבא, דברו איתי",
+    "הופעה בברבי ב-12.12, כרטיסים ב-80 ש\"ח, נבדוק בקבוצה מי מתעניין בהסעה",
+])
+def test_an_event_text_that_mentions_a_poll_in_passing_is_not_a_request(text):
+    assert not idea_chat.asks_to_start(text), text
+
+
+def test_clear_lists_still_split_and_a_sentence_does_not():
+    assert len(idea_chat.ideas_in_request(NOAM)) == 3
+    assert len(idea_chat.ideas_in_request("סקר עניין\n1. ערב סרטים\n2. פיקניק\n3. סדנה")) == 3
+    assert len(idea_chat.ideas_in_request("סקר עניין: ערב קריוקי, פיקניק בפארק")) == 2
+    (one,) = idea_chat.ideas_in_request("סקר עניין: ערב טריוויה בפאב עם פרסים לקבוצה המנצחת, מתחילים בשמונה. מביאים חברים")
+    assert one["title"] == "ערב טריוויה בפאב עם פרסים לקבוצה" and "מביאים חברים" in one["description"]
+
+
+def test_the_description_goes_out_with_the_post(tmp_path, monkeypatch):
+    sent, text, poll = fakes(monkeypatch)
+
+    async def body(db):
+        await say(db, PUB)
+        await say(db, "בדיקה")
+        assert "עד 6 שחקנים" in sent[0][1]["text"] and "עד 6 שחקנים" in text.await_args.args[1]
+        assert poll.await_args.args[2] == ["פאב קוויז"]
+        (saved,) = await db.list_event_ideas()
+        assert saved["city"] == "תל אביב" and saved["when_text"] == "15.12" and "60" in saved["description"]
+    run(tmp_path, body)

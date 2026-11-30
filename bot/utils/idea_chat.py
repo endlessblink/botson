@@ -56,10 +56,29 @@ def _now():
 
 # ── recognising ──
 
+def _early(low: str, words) -> bool:
+    """One of the words / phrases starts within the first few words of the message, the way a
+    request is written ("אני רוצה לעשות סקר על..."), not somewhere inside an event text."""
+    limit = int(chat_cfg().get("start_within_words", 5))
+    prefixes = str(chat_cfg().get("word_prefixes") or "")
+    for w in (str(w).strip().lower() for w in words or []):
+        if not w:
+            continue
+        for m in re.finditer(re.escape(w), low):
+            before = low[: m.start()]
+            whole = not before or not before[-1].isalnum() or (before[-1] in prefixes and (len(before) < 2 or not before[-2].isalnum()))
+            if whole and len(before.split()) <= limit:
+                return True
+    return False
+
+
 def asks_to_start(text: str | None) -> bool:
-    """A short form ("סקר עניין"), or a checking word together with an interest word."""
-    c, low = chat_cfg(), str(text or "").lower()
-    return _has(low, c.get("start_words")) or (_has(low, c.get("check_words")) and _has(low, c.get("interest_words")))
+    """A start phrase near the start ("סקר עניין", "לעשות סקר על", "מי מתעניין ב..."), or a checking
+    word near the start together with an interest word ("לבדוק אם יש עניין ב...")."""
+    c, low = chat_cfg(), " ".join(str(text or "").lower().split())
+    if _early(low, list(c.get("start_words") or []) + list(c.get("natural_start_words") or [])):
+        return True
+    return _early(low, c.get("check_words")) and _has(low, c.get("interest_words"))
 
 
 def asks_for_results(text: str | None) -> bool:
@@ -99,6 +118,78 @@ def _request_head(text: str) -> str:
     first = str(text or "").strip().partition("\n")[0]
     m = _SEPARATOR.search(first)
     return first[: m.start()] if m else first
+
+
+def _parts(text: str) -> tuple[str, str]:
+    """(the request line before ':' or a spaced dash, what follows it plus any later lines)."""
+    text = str(text or "").strip()
+    first, _, rest = text.partition("\n")
+    m = _SEPARATOR.search(first)
+    if m and asks_to_start(first[: m.start()]):
+        return first[: m.start()], (first[m.end():] + ("\n" + rest if rest else "")).strip()
+    if asks_to_start(first):
+        return first, rest.strip()
+    return "", ""
+
+
+def _topic(head: str) -> str:
+    """The subject named in the request itself: "סקר על פאב קוויז" -> "פאב קוויז"."""
+    low = head.lower()
+    best = None
+    for w in sorted((str(w).lower() for w in chat_cfg().get("topic_words") or [] if str(w).strip()), key=len, reverse=True):
+        at = low.find(w)
+        if at >= 0 and (best is None or at < best[0]):
+            best = (at, at + len(w))
+    return head[best[1]:].strip(" :,.?!-") if best else ""
+
+
+def _city_in(text: str) -> str | None:
+    """A configured city (or a short form of one) written in the text, in its configured name."""
+    c = chat_cfg()
+    names = {str(n): str(n) for n in c.get("cities") or []}
+    names.update({str(k): str(v) for k, v in (c.get("city_aliases") or {}).items()})
+    for short in sorted(names, key=len, reverse=True):
+        prefixes = re.escape(str(c.get("word_prefixes") or ""))
+        if re.search(rf"(?<!\w)[{prefixes}]?{re.escape(short)}(?!\w)", text):
+            return names[short]
+    return None
+
+
+def is_list(body: str) -> bool:
+    """He clearly listed several ideas: lines, numbers or bullets, or short comma items with no sentence."""
+    lines = [ln for ln in body.splitlines() if ln.strip()]
+    if len(lines) > 1 or (lines and _BULLET.match(lines[0]) and len(lines) > 1):
+        return True
+    if not lines:
+        return False
+    line = lines[0].strip(" .!?")
+    items = [i for i in re.split(r"[,;|]", line) if i.strip()]
+    longest = int(chat_cfg().get("list_item_max_words", 5))
+    return (len(items) > 1 and not re.search(r"(?<!\d)[.!?](?:\s|$)", line)
+            and all(len(i.split()) <= longest for i in items))
+
+
+def described_idea(title_text: str, description: str) -> dict | None:
+    """One idea told with details: a short title, when and city when written plainly, and the
+    rest as its description (prices, group size and the like stay there, as he wrote them)."""
+    head = _one(title_text) if title_text.strip() else None
+    if not head:
+        first = re.split(r"(?<!\d)[,.](?!\d)", description, maxsplit=1)[0]
+        head = _one(" ".join(first.split()[: int(chat_cfg().get("title_max_words", 6))]))
+        if not head:
+            return None
+    when = head.get("when_text")
+    if not when:
+        for phrase in sorted(chat_cfg().get("when_words") or [], key=len, reverse=True):
+            if phrase in description:
+                when = phrase
+                break
+        if not when and (m := _DATE.search(description)):
+            when = m.group(0)
+    city = head.get("city") or _city_in(f"{title_text} {description}")
+    fields, err = clean_idea({"title": head["title"], "when_text": when, "city": city,
+                              "description": " ".join(description.split())})
+    return None if err else {k: fields[k] for k in ("title", "when_text", "city", "place_type", "description")}
 
 
 def _ideas_part(text: str) -> str:
@@ -150,7 +241,15 @@ def split_ideas(body: str) -> list[dict]:
 
 
 def ideas_in_request(text: str) -> list[dict]:
-    return split_ideas(_ideas_part(text))
+    """Several ideas when he listed them; otherwise the one idea he described (or named)."""
+    head, body = _parts(text)
+    topic = _topic(head)
+    if not topic and not body:
+        return []
+    if not topic and is_list(body):
+        return split_ideas(body)
+    idea = described_idea(topic, body)
+    return [idea] if idea else []
 
 
 # ── fixing a preview or a scheduled check ──

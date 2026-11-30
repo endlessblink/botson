@@ -4511,7 +4511,10 @@ async def event_ideas_scheduled_save(row_id: int, request: Request, db: Database
     checked = idea_schedule._check(at, idea_chat._now(), idea_schedule.cfg()) if at else {"error": "x"}
     if not ideas or "error" in checked:
         raise HTTPException(status_code=400, detail=load_copy("event_ideas", "page_scheduled_err"))
-    mode = (_json.loads((row or {}).get("poll_options") or "{}")).get("mode") or "test"
+    old = _json.loads((row or {}).get("poll_options") or "{}")
+    mode = old.get("mode") or "test"
+    described = {i.get("title"): i.get("description") for i in old.get("ideas") or [] if i.get("description")}
+    ideas = [{**i, "description": described[i["title"]]} if i["title"] in described else i for i in ideas]
     if not await idea_schedule.update(db, row_id, ideas=ideas, mode=mode, at=checked["at"]):
         raise HTTPException(status_code=404, detail="no scheduled check with that id")
     return {"status": "ok"}

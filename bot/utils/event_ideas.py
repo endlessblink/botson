@@ -222,6 +222,8 @@ def _lines(ideas: list[dict]) -> list[str]:
         details = "".join(load_copy("event_ideas", "post_detail", text=t)
                           for t in (idea.get("when_text"), place_text(idea)) if t)
         out.append(load_copy("event_ideas", "post_line", n=n, title=idea["title"], details=details))
+        if idea.get("description"):
+            out.append(load_copy("event_ideas", "post_description", text=idea["description"]))
     return out
 
 
