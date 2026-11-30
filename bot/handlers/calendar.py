@@ -402,7 +402,7 @@ async def send_message_with_optional_cover(bot, *, db: Database, chat_id: int, t
                                             message_thread_id: int | None = None,
                                             cover_path: str | None = None,
                                             bypass_verification: bool = False,
-                                            entities: list | None = None):
+                                            entities: list | None = None, reply_markup=None):
     """Send a message, as a photo with caption if cover_path is set.
 
     cover_path is stored relative to MEDIA_DIR (e.g. "covers/foo.png").
@@ -424,6 +424,7 @@ async def send_message_with_optional_cover(bot, *, db: Database, chat_id: int, t
                         message_thread_id=message_thread_id,
                         bypass_verification=bypass_verification,
                         **({"caption_entities": entities} if entities else {}),
+                        **({"reply_markup": reply_markup} if reply_markup else {}),
                     )
             # Too long to sit under a picture: the picture first, then the whole text as the card
             # (the returned message, which gets the sign-up buttons and later edits).
@@ -441,6 +442,7 @@ async def send_message_with_optional_cover(bot, *, db: Database, chat_id: int, t
         message_thread_id=message_thread_id,
         bypass_verification=bypass_verification,
         **({"entities": entities} if entities else {}),
+        **({"reply_markup": reply_markup} if reply_markup else {}),
     )
 
 

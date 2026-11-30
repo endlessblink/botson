@@ -44,6 +44,24 @@ async def publish_to_whatsapp(db, event_id: int, target: str, card_text: str, im
     """Send the event card (with its picture, when there is one) and its sign-up poll
     to WhatsApp. Returns the poll key."""
     chat_id = whatsapp_sender.resolve_chat_id(target)
+    sent = await send_card_to_whatsapp(chat_id, card_text, image_url)
+    # The post that carries the event's details (picture with caption, or the text) is the one
+    # pinned around the event's date (event_pins.py). The poll is never pinned.
+    try:  # never let bookkeeping for pins break the publish itself
+        await db.set_event_whatsapp_message(event_id, sent if isinstance(sent, str) and sent else None)
+    except Exception:
+        logger.warning("member_events: could not store the WhatsApp post id of event %s", event_id, exc_info=True)
+    poll_id = await whatsapp_sender.send_poll(chat_id, load_copy("whatsapp", "event_poll_question"), poll_options())
+    stanza = stanza_of(poll_id)
+    if not stanza:
+        raise RuntimeError("WhatsApp did not return a poll id")
+    await db.set_event_whatsapp_poll(event_id, target, stanza)
+    return stanza
+
+
+async def send_card_to_whatsapp(chat_id: str, card_text: str, image_url: str | None = None) -> str | None:
+    """A card on WhatsApp: the picture with the card as its caption, or (too long, or no picture)
+    the card as text, after the picture. Returns the id of the message that carries the card."""
     from ..handlers.calendar import caption_fits
 
     sent = None
@@ -57,18 +75,7 @@ async def publish_to_whatsapp(db, event_id: int, target: str, card_text: str, im
             logger.warning("member_events: WhatsApp image failed, sending the text only", exc_info=True)
     if not sent:
         sent = await whatsapp_sender.send_text(chat_id, card_text)
-    # The post that carries the event's details (picture with caption, or the text) is the one
-    # pinned around the event's date (event_pins.py). The poll is never pinned.
-    try:  # never let bookkeeping for pins break the publish itself
-        await db.set_event_whatsapp_message(event_id, sent if isinstance(sent, str) and sent else None)
-    except Exception:
-        logger.warning("member_events: could not store the WhatsApp post id of event %s", event_id, exc_info=True)
-    poll_id = await whatsapp_sender.send_poll(chat_id, load_copy("whatsapp", "event_poll_question"), poll_options())
-    stanza = stanza_of(poll_id)
-    if not stanza:
-        raise RuntimeError("WhatsApp did not return a poll id")
-    await db.set_event_whatsapp_poll(event_id, target, stanza)
-    return stanza
+    return sent
 
 
 async def whatsapp_line(db, event: dict) -> str:
@@ -154,18 +161,22 @@ def _israel_now():
     return datetime.now(ZoneInfo("Asia/Jerusalem"))
 
 
-def _card_lines(*, title: str, description: str | None, event_date: str, event_time: str | None,
+def _card_lines(*, title: str, description: str | None, event_date: str | None, event_time: str | None,
                 location: str | None, link: str | None, by: str | None, image_url: str | None = None,
                 organizer: str | None = None, link_line: str | None = None, online: bool = False,
-                online_link: str | None = None) -> tuple[list[str], int | None]:
-    """The card's lines, and which of them is the link line."""
+                online_link: str | None = None, when_text: str | None = None) -> tuple[list[str], int | None]:
+    """The card's lines, and which of them is the link line. An idea without an exact date shows
+    its "when" as written (when_text); an event always has its date."""
     from datetime import date
 
-    d = date.fromisoformat(event_date)
-    days = load_copy("member_events", "day_names")
-    day = days[(d.weekday() + 1) % 7] if isinstance(days, list) and len(days) == 7 else ""
-    lines = [f"📅 {title}",
-             load_copy("member_events", "card_when", day=day, date=f"{d.day}.{d.month}", time=event_time or "")]
+    lines = [f"📅 {title}"]
+    if event_date:
+        d = date.fromisoformat(event_date)
+        days = load_copy("member_events", "day_names")
+        day = days[(d.weekday() + 1) % 7] if isinstance(days, list) and len(days) == 7 else ""
+        lines.append(load_copy("member_events", "card_when", day=day, date=f"{d.day}.{d.month}", time=event_time or ""))
+    elif when_text:
+        lines.append(load_copy("member_events", "card_when_free", when=when_text))
     if location:
         lines.append(load_copy("member_events", "card_where_online" if online else "card_where", location=location))
     if description:

@@ -39,6 +39,11 @@ async def handle_event_request(update: Update, context: ContextTypes.DEFAULT_TYP
             # An interest check started in this chat, or its results. Before everything else here.
             r = await idea_chat.handle(db, platform="telegram", user_id=str(user.id), text=message.text or "",
                                        bot_factory=lambda: context.bot)
+            if r.get("status") == "preview":  # sent the way the group will get it
+                from ..utils import idea_post
+
+                await idea_post.render_telegram(context.bot, db, chat.id, r, markup=_idea_chat_markup(r.get("buttons")))
+                return
             if r.get("status") == "reply":
                 await message.reply_text(r["text"], reply_markup=_idea_chat_markup(r.get("buttons")),
                                          disable_web_page_preview=True)
@@ -186,6 +191,11 @@ async def handle_private_photo(update: Update, context: ContextTypes.DEFAULT_TYP
     except Exception:
         logger.exception("event_requests: poll picture failed")
         await message.reply_text(load_copy("idea_form", "picture_unreadable"))
+        return
+    if r.get("status") == "preview":
+        from ..utils import idea_post
+
+        await idea_post.render_telegram(context.bot, db, chat.id, r, markup=_idea_chat_markup(r.get("buttons")))
         return
     await message.reply_text(r["text"], reply_markup=_idea_chat_markup(r.get("buttons")), disable_web_page_preview=True)
 

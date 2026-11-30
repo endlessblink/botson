@@ -143,11 +143,74 @@ def _topic(head: str) -> str:
     return head[best[1]:].strip(" :,.?!-") if best else ""
 
 
-def _city_in(text: str) -> str | None:
-    """A configured city (or a short form of one) written in the text, in its configured name."""
+def _city_aliases() -> dict[str, str]:
     c = chat_cfg()
     names = {str(n): str(n) for n in c.get("cities") or []}
     names.update({str(k): str(v) for k, v in (c.get("city_aliases") or {}).items()})
+    return names
+
+
+def clean_description(text: str, *, caption: str = "", event_date: str | None = None, event_time: str | None = None,
+                      drop: list[str] | None = None) -> str:
+    """Only the event's own words: his request ("אני רוצה לעשות סקר על X:") and the date / time the
+    card already shows are taken out, and a leading copy of the title or place."""
+    out = str(text or "").strip()
+    cap = " ".join(str(caption or "").split())
+    if cap and " ".join(out.split()).startswith(cap):  # the reader copied his caption into the text
+        out = " ".join(out.split())[len(cap):].strip(" :,.-")
+    first, sep, rest = out.partition(":")
+    if sep and asks_to_start(first):  # "אני רוצה לעשות סקר על פאב קוויז: ..."
+        out = rest.strip()
+    for d in _date_tokens(event_date):
+        out = re.sub(rf"(?<![\d./]){re.escape(d)}(?![\d./])", " ", out)
+    if event_time:
+        out = re.sub(rf"(?<![\d:]){re.escape(event_time)}(?![\d:])", " ", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\s+([,.])", r"\1", out).strip(" ,.-\n")
+    for d in drop or []:
+        d = str(d or "").strip()
+        if d and out.startswith(d):
+            out = out[len(d):].strip(" :,.-\n")
+    return out
+
+
+def _date_tokens(event_date: str | None) -> list[str]:
+    from datetime import date as _date
+
+    try:
+        d = _date.fromisoformat(str(event_date))
+    except (TypeError, ValueError):
+        return []
+    return [f"{d.day}.{d.month}.{d.year}", f"{d.day}/{d.month}/{d.year}", f"{d.day}.{d.month}", f"{d.day}/{d.month}",
+            f"{d.day:02d}.{d.month:02d}", f"{d.day:02d}/{d.month:02d}"]
+
+
+def exact_date(when: str | None) -> tuple[str | None, str | None]:
+    """(ISO date, HH:MM) when the "when" names a plain date ("15.12", "15.12 20:00"); the year is the
+    next time that day comes. Weekday words are left as written."""
+    from datetime import date as _date
+
+    m = _DATE.search(str(when or ""))
+    if not m:
+        return None, None
+    parts = re.split(r"[./]", m.group(0))
+    today = _now().date()
+    try:
+        day, month = int(parts[0]), int(parts[1])
+        year = int(parts[2]) + (2000 if len(parts) > 2 and int(parts[2]) < 100 else 0) if len(parts) > 2 else today.year
+        d = _date(year, month, day)
+        if len(parts) < 3 and d < today:
+            d = _date(year + 1, month, day)
+    except ValueError:
+        return None, None
+    t = re.search(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)", str(when))
+    return d.isoformat(), (f"{int(t[1]):02d}:{t[2]}" if t else None)
+
+
+def _city_in(text: str) -> str | None:
+    """A configured city (or a short form of one) written in the text, in its configured name."""
+    c = chat_cfg()
+    names = _city_aliases()
     for short in sorted(names, key=len, reverse=True):
         prefixes = re.escape(str(c.get("word_prefixes") or ""))
         if re.search(rf"(?<!\w)[{prefixes}]?{re.escape(short)}(?!\w)", text):
@@ -187,9 +250,12 @@ def described_idea(title_text: str, description: str) -> dict | None:
         if not when and (m := _DATE.search(description)):
             when = m.group(0)
     city = head.get("city") or _city_in(f"{title_text} {description}")
-    fields, err = clean_idea({"title": head["title"], "when_text": when, "city": city,
-                              "description": " ".join(description.split())})
-    return None if err else {k: fields[k] for k in ("title", "when_text", "city", "place_type", "description")}
+    event_date, event_time = exact_date(when)
+    description = clean_description(" ".join(description.split()), event_date=event_date, event_time=event_time)
+    fields, err = clean_idea({"title": head["title"], "when_text": when, "city": city, "event_date": event_date,
+                              "event_time": event_time, "description": description})
+    return None if err else {k: fields[k] for k in ("title", "when_text", "event_date", "event_time", "city",
+                                                     "place_type", "description")}
 
 
 def _ideas_part(text: str) -> str:
@@ -224,8 +290,10 @@ def _one(item: str) -> dict | None:
                 break
         if city:
             break
-    fields, err = clean_idea({"title": item, "when_text": when, "city": city})
-    return None if err else {k: fields[k] for k in ("title", "when_text", "city", "place_type")}
+    event_date, event_time = exact_date(when)
+    fields, err = clean_idea({"title": item, "when_text": when, "city": city, "event_date": event_date,
+                              "event_time": event_time})
+    return None if err else {k: fields[k] for k in ("title", "when_text", "event_date", "event_time", "city", "place_type")}
 
 
 def split_ideas(body: str) -> list[dict]:
@@ -303,10 +371,7 @@ def edit_reply(kind: str, ideas: list[dict], at: datetime | None, *, again: bool
         return {"status": "reply", "text": load_copy("event_ideas", "chat_when_past")}
     if kind != "ok":
         return {"status": "reply", "text": load_copy("event_ideas", "chat_edit_empty" if kind == "empty" else "chat_edit_help")}
-    text = preview(ideas[: _max()], max(0, len(ideas) - _max()), at)
-    if again:
-        text = load_copy("event_ideas", "chat_edit_reapprove") + "\n\n" + text
-    return {"status": "reply", "text": text, "buttons": buttons()}
+    return {"status": "reply", "text": load_copy("event_ideas", "chat_edit_help")}
 
 
 # ── the preview and the answer ──
@@ -318,30 +383,29 @@ def _max() -> int:
     return min(_limit("max_published", 10), POLL_MAX_OPTIONS)
 
 
-def preview(ideas: list[dict], dropped: int = 0, at: datetime | None = None) -> str:
-    """Exactly the group post (the same builder the publish uses), when it goes out, then the question."""
-    from .event_ideas import post_text
+def preview_result(ideas: list[dict], dropped: int = 0, at: datetime | None = None, *, url: str | None = None,
+                   again: bool = False) -> dict:
+    """What the group will get, to be sent to him the same way (idea_post.render_*): the event cards,
+    the real poll as its own message, then one short line (where to send, when, the form link).
+    "text" is the same as plain text, for logs and tests only."""
+    from .event_ideas import poll_spec
+    from .idea_post import whatsapp_card
     from .idea_schedule import when_text
 
-    from .event_ideas import poll_spec
-
-    question, options, _several = poll_spec(ideas)
-    poll = [load_copy("event_ideas", "chat_preview_poll", question=question),
-            *(load_copy("event_ideas", "chat_preview_option", text=o[1]) for o in options)]
-    parts = [load_copy("event_ideas", "chat_preview_intro"), ""]
-    covered = [i for i in ideas if i.get("cover_path")]
-    if covered:  # the post goes out as this picture with the text under it
-        parts += [load_copy("idea_form", "preview_cover", title=covered[0]["title"]), ""]
-    parts += [post_text(ideas), "", *poll]
-    if len(ideas) > 1:  # only for him: the numbers his fixes use ("תוריד את 2"); the post has none
-        parts += ["", load_copy("event_ideas", "chat_preview_numbers", list=load_copy(
-            "event_ideas", "chat_preview_numbers_sep").join(f"{n} {i['title']}" for n, i in enumerate(ideas, 1)))]
+    question, options, several = poll_spec(ideas)
+    line = []
+    if again:
+        line.append(load_copy("event_ideas", "chat_edit_reapprove"))
     if dropped:
-        parts += ["", load_copy("event_ideas", "chat_too_many", n=_max(), dropped=dropped)]
-    parts += ["", load_copy("event_ideas", "chat_when_line", when=when_text(at)) if at
-              else load_copy("event_ideas", "chat_when_now")]
-    parts += ["", load_copy("event_ideas", "chat_where")]
-    return "\n".join(parts)
+        line.append(load_copy("event_ideas", "chat_too_many", n=_max(), dropped=dropped))
+    line.append(load_copy("event_ideas", "chat_line_at", when=when_text(at)) if at
+                else load_copy("event_ideas", "chat_line_now"))
+    if url:
+        line.append(load_copy("idea_form", "chat_link", url=url))
+    poll = {"question": question, "options": [o[1] for o in options], "multiple": several}
+    text = "\n\n".join([*(whatsapp_card(i) for i in ideas), "\n".join([question, *poll["options"]]), "\n".join(line)])
+    return {"status": "preview", "ideas": ideas, "poll": poll, "line": "\n".join(line), "text": text,
+            "buttons": buttons()}
 
 
 def buttons() -> list[tuple[str, str]]:
@@ -426,7 +490,7 @@ async def handle(db, *, platform: str, user_id: str, text: str, bot_factory) -> 
         if not answer and (fixed := edit(text, data["ideas"], current)):
             kind, ideas, at = fixed
             if kind == "ok":
-                await _offer(db, platform, user_id, ideas, at=at, row_id=row_id)
+                return await _offer(db, platform, user_id, ideas, at=at, row_id=row_id, again=bool(row_id))
             return edit_reply(kind, ideas, at, again=bool(row_id))
         when = idea_schedule.parse(rest, _now()) if answer and rest else None
         if answer and rest and not when:
@@ -515,12 +579,11 @@ async def _edit_scheduled(db, platform: str, user_id: str, text: str) -> dict | 
     if kind != "ok":
         return edit_reply(kind, ideas, at)
     await idea_schedule.hold(db, row["id"])  # nothing goes out with the old content, or unapproved
-    await _offer(db, platform, user_id, ideas, at=at, row_id=row["id"])
-    return edit_reply(kind, ideas, at, again=True)
+    return await _offer(db, platform, user_id, ideas, at=at, row_id=row["id"], again=True)
 
 
 async def _offer(db, platform: str, user_id: str, ideas: list[dict], at: datetime | None = None,
-                 row_id: int | None = None) -> dict:
+                 row_id: int | None = None, again: bool = False) -> dict:
     if not ideas:  # asked once already: no second round
         return {"status": "reply", "text": load_copy("event_ideas", "chat_no_ideas")}
     from . import idea_form
@@ -534,11 +597,8 @@ async def _offer(db, platform: str, user_id: str, ideas: list[dict], at: datetim
                                    data=json.dumps({"ideas": keep, "at": at.isoformat() if at else None,
                                                     "row_id": row_id, "form_token": token}, ensure_ascii=False),
                                    created_at=_now().isoformat())
-    text = preview(keep, dropped, at)
-    url = idea_form.form_url(token) if token else None
-    if url:  # everything can also be edited there; the chat answers keep working
-        text += "\n\n" + load_copy("idea_form", "chat_link", url=url)
-    return {"status": "reply", "text": text, "buttons": buttons()}
+    url = idea_form.form_url(token) if token else None  # everything can also be edited there
+    return preview_result(keep, dropped, at, url=url, again=again)
 
 
 async def _list_scheduled(db) -> str:

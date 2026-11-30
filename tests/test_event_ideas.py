@@ -306,6 +306,9 @@ def fakes(monkeypatch):
         return SimpleNamespace(message_id=900)
 
     monkeypatch.setattr(topic_guard, "safe_send", fake_safe_send)
+    import bot.handlers.calendar as _cal  # the event card's own sender (send_message_with_optional_cover)
+
+    monkeypatch.setattr(_cal, "safe_send", fake_safe_send)
     text = AsyncMock(return_value=f"true_{WA_MAIN}_TXT_me")
     poll = AsyncMock(return_value=f"true_{WA_MAIN}_POLL9_me")
     monkeypatch.setattr(whatsapp_sender, "send_text", text)
@@ -323,11 +326,14 @@ def test_nothing_is_sent_until_publish_and_then_both_groups_get_one_post(tmp_pat
         assert sent == [] and not text.await_count and not poll.await_count
         r = await dash.event_ideas_publish(admin({"mode": "real"}), db)
         assert r["status"] == "ok"
-        (method, kw), = sent
-        assert method == "send_message" and kw["chat_id"] == MAIN and kw["message_thread_id"] == TOPIC
-        assert "http" not in kw["text"] and "<b>ערב א</b>" in kw["text"] and kw["parse_mode"] == "HTML"
-        assert [row[0].callback_data for row in kw["reply_markup"].inline_keyboard] == ["idea_1", "idea_2"]
-        assert text.await_args.args[0] == WA_MAIN and "http" not in text.await_args.args[1] and "*ערב א*" in text.await_args.args[1]
+        # Each idea is the event card, with its own interest button; then one poll on WhatsApp.
+        assert [m for m, _ in sent] == ["send_message", "send_message"]
+        assert all(kw["chat_id"] == MAIN and kw["message_thread_id"] == TOPIC for _, kw in sent)
+        assert sent[0][1]["text"].startswith("📅 ערב א") and "http" not in sent[0][1]["text"]
+        assert [kw["reply_markup"].inline_keyboard[0][0].callback_data for _, kw in sent] == ["idea_1", "idea_2"]
+        cards = [c.args[1] for c in text.await_args_list]
+        assert [c.args[0] for c in text.await_args_list] == [WA_MAIN, WA_MAIN] and cards[0].startswith("📅 ערב א")
+        assert all("http" not in c for c in cards)
         assert poll.await_args.args[0] == WA_MAIN and poll.await_args.args[2] == ["ערב א", "ערב ב"]
         assert poll.await_args.kwargs == {"multiple": True}
         assert (await db.get_idea_post(poll_stanza="POLL9"))["target"] == "whatsapp"

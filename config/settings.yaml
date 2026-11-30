@@ -98,6 +98,7 @@ event_ideas:
   title_max_chars: 80
   when_max_chars: 40
   city_max_chars: 40
+  place_max_chars: 80         # the venue on an idea's card ("בר גיורא")
   description_max_chars: 300
   name_max_chars: 30          # the short name people give on the site
   site_rate_limit_per_hour: 20  # site answers from one address per hour
@@ -687,11 +688,14 @@ copy:
     tg_removed: "הורדנו אותך מהרשימה"
     tg_closed: "הרעיון הזה כבר סגור"
     wa_poll_question: "מה מעניין אתכם? אפשר לבחור כמה"
-    wa_poll_question_one: "מי בא? 🙋"
+    wa_poll_question_one: "מי היה מגיע/ה?"   # one idea: the event poll's own answers follow
     # Interest check from a private chat with the operator. {where} = chat_where_test / chat_where_real.
     chat_ask_ideas: "על אילו רעיונות לשאול? כתבו אותם בהודעה אחת, כל רעיון בשורה או עם פסיק ביניהם."
     chat_no_ideas: "לא מצאתי רעיונות בהודעה, אז לא נשלח כלום. אפשר לכתוב שוב: סקר עניין: רעיון, רעיון."
     chat_preview_intro: "ככה זה ייראה בקבוצות:"
+    # The one line after the preview (the cards and the real poll are sent above it, as the group gets them).
+    chat_line_now: "לאן לשלוח? בדיקה / אמיתי / ביטול (אפשר להוסיף זמן, למשל: אמיתי מחר ב12)"
+    chat_line_at: "⏰ {when}. לאן לשלוח? בדיקה / אמיתי / ביטול"
     chat_preview_poll: "ואחריו סקר בוואטסאפ: {question}"
     chat_preview_option: "◽ {text}"
     chat_preview_numbers: "לתיקון לפי מספר: {list}"
@@ -842,7 +846,7 @@ copy:
     no_qr: "אין קוד כרגע. לחץ/י על ״להחיות את החיבור״ ותחכה/י כחצי דקה."
   idea_form:
     # The interest check's own form (draft wording for Noam).
-    chat_link: "אפשר גם לערוך הכול בטופס: {url}"
+    chat_link: "לעריכה: {url}"
     preview_cover: "🖼️ עם התמונה ששלחת, הטקסט יופיע מתחתיה ({title})"
     picture_working: "קיבלתי את התמונה, מכין את הסקר... ⏳"
     picture_unreadable: "לא הצלחתי לקרוא פרטים מהתמונה. אפשר לכתוב: סקר על ... ולשלוח אותה שוב."
@@ -897,6 +901,7 @@ copy:
     # Event card (Telegram + WhatsApp). {day} comes from day_names.
     day_names: ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
     card_when: "🕒 יום {day}, {date} · {time}"
+    card_when_free: "🕒 {when}"   # an idea with no exact date: its "when" as written
     card_where: "📍 {location}"
     card_where_online: "💻 {location}"
     # An online event: "where" says this instead of an address (the platform comes from member_events.online_platforms).

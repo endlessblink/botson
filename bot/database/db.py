@@ -124,6 +124,10 @@ class Database:
             # An interest check the operator started in a private chat, waiting for his ideas or his answer.
             "CREATE TABLE IF NOT EXISTS idea_chat_pending (platform TEXT NOT NULL, user_id TEXT NOT NULL, "
             "stage TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (platform, user_id))",
+            # Exact date / time / venue of an idea, so it shows as the same card as an event.
+            "ALTER TABLE event_ideas ADD COLUMN event_date TEXT",
+            "ALTER TABLE event_ideas ADD COLUMN event_time TEXT",
+            "ALTER TABLE event_ideas ADD COLUMN place TEXT",
             # "maybe" from a one-idea WhatsApp poll; empty = interested.
             "ALTER TABLE event_idea_interest ADD COLUMN level TEXT",
             # The interest check's own form (a personal, short-lived link for the operator).

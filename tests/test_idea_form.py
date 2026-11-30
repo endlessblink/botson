@@ -10,7 +10,7 @@ import pytest
 from starlette.requests import Request
 
 from bot.handlers import event_requests
-from bot.utils import event_ideas, idea_chat, idea_form, whatsapp_sender
+from bot.utils import event_ideas, idea_chat, idea_form, idea_post, shared_events, whatsapp_sender
 from bot.utils.copy import load_copy
 from dashboard import app as dash
 from dashboard import event_picture as ep
@@ -89,7 +89,7 @@ def test_a_poll_request_gives_the_preview_and_a_form_link(tmp_path, monkeypatch)
 
     async def body(db):
         r = await say(db, THREE)
-        assert "*הליכה בגורדון*" in r["text"] and "/p/" in r["text"]
+        assert "📅 הליכה בגורדון" in r["text"] and "/p/" in r["text"]
         html = await form_get(db, token_of(r["text"]))
         assert 'value="הליכה בגורדון"' in html and 'value="טיול לירושלים"' in html and 'name="title_3"' in html
     run(tmp_path, body)
@@ -122,7 +122,7 @@ def test_the_form_sends_where_he_chose_once(tmp_path, monkeypatch, mode, chat):
         assert await db.get_idea_chat_pending(platform="whatsapp", user_id=OP) is None  # the chat preview is closed
         assert await say(db, "בדיקה") == idea_chat.NOT_OURS
         again = await form_post(db, token, {"count": 1, "title_0": "שוב", "mode": mode})
-        assert load_copy("idea_form", "closed") in again and len(sent) == 1  # never twice
+        assert load_copy("idea_form", "closed") in again and len(sent) == 2  # two cards, and never twice
     run(tmp_path, body)
 
 
@@ -146,49 +146,58 @@ def test_answering_in_chat_closes_the_form(tmp_path, monkeypatch):
     async def body(db):
         token = token_of((await say(db, THREE))["text"])
         await say(db, "בדיקה")
-        assert len(sent) == 1 and load_copy("idea_form", "closed") in await form_get(db, token)
+        assert len(sent) == 3 and load_copy("idea_form", "closed") in await form_get(db, token)
         await form_post(db, token, {"count": 1, "title_0": "x", "mode": "test"})
-        assert len(sent) == 1
+        assert len(sent) == 3
     run(tmp_path, body)
 
 
 # ── a screenshot ──
 
-def test_a_picture_with_a_poll_caption_fills_the_idea_and_keeps_the_cover(tmp_path, monkeypatch, ai, media):
-    fakes(monkeypatch)
-    ai.codex = json.dumps(GOOD)
+def _sent_to(mock, chat):
+    return [c for c in mock.await_args_list if c.args[0] == chat]
+
+
+def test_a_picture_with_a_poll_caption_becomes_the_event_card_with_its_picture(tmp_path, monkeypatch, ai, image, media):
+    sent, text, poll = fakes(monkeypatch)
+    ai.codex = json.dumps({**GOOD, "description": "סקר על זה: Bring a record 1.1"})
 
     async def body(db):
         r = await picture(db, caption="סקר על זה")
-        assert r["_working"] == load_copy("idea_form", "picture_working")
-        assert "*Vinyl night*" in r["text"] and "/p/" in r["text"]
-        assert load_copy("idea_form", "preview_cover", title="Vinyl night") in r["text"]
+        assert r["status"] == "sent" and r["_working"] == load_copy("idea_form", "picture_working")
         data = json.loads((await db.get_idea_chat_pending(platform="whatsapp", user_id=OP))["data"])
         (idea,) = data["ideas"]
         assert idea["cover_path"].startswith("covers/") and (media / idea["cover_path"]).read_bytes() == PNG
-        assert idea["when_text"] == "1.1 20:30" and idea["description"] == GOOD["description"]
-        assert await db.list_event_requests(platform="whatsapp", requester_id=OP, since="2000") == []  # no event form
+        assert (idea["title"], idea["event_date"], idea["event_time"]) == ("Vinyl night", "2099-01-01", "20:30")
+        assert idea["description"] == "Bring a record"  # his request words and the repeated date taken out
+        # In his private chat: the picture with the card, the real poll, then one line without a link preview.
+        (img,) = _sent_to(image, OP)
+        assert img.args[1].startswith("https://botson.example/media/covers/") and img.args[2] == idea_post.whatsapp_card(idea)
+        assert _sent_to(poll, OP)[0].args[2] == shared_events.poll_options()
+        (line,) = _sent_to(text, OP)
+        assert line.kwargs == {"link_preview": False} and "/p/" in line.args[1]
+        assert sent == [] and await db.list_event_requests(platform="whatsapp", requester_id=OP, since="2000") == []
     run(tmp_path, body)
 
 
-def test_a_named_subject_in_the_caption_is_the_title(tmp_path, monkeypatch, ai):
+def test_a_named_subject_in_the_caption_is_the_title(tmp_path, monkeypatch, ai, image):
     fakes(monkeypatch)
     ai.codex = json.dumps(GOOD)
 
     async def body(db):
-        r = await picture(db, caption="סקר על פאב קוויז")
-        assert "*פאב קוויז*" in r["text"]
+        await picture(db, caption="סקר על פאב קוויז")
+        assert _sent_to(image, OP)[0].args[2].startswith("📅 פאב קוויז")
     run(tmp_path, body)
 
 
-def test_a_picture_right_after_a_waiting_poll_request(tmp_path, monkeypatch, ai):
+def test_a_picture_right_after_a_waiting_poll_request(tmp_path, monkeypatch, ai, image):
     fakes(monkeypatch)
     ai.codex = json.dumps(GOOD)
 
     async def body(db):
         assert (await say(db, "סקר עניין"))["text"] == load_copy("event_ideas", "chat_ask_ideas")
-        r = await picture(db)
-        assert "*Vinyl night*" in r["text"] and "/p/" in r["text"]
+        assert (await picture(db))["status"] == "sent"
+        assert _sent_to(image, OP)[0].args[2].startswith("📅 Vinyl night")
     run(tmp_path, body)
 
 
@@ -214,45 +223,48 @@ def test_a_member_never_gets_the_poll_flow(tmp_path, monkeypatch, ai):
     run(tmp_path, body)
 
 
-# ── the group post with a cover ──
+# ── the group post with a cover, the event way ──
 
-def test_the_post_with_a_cover_on_both_apps_has_no_link(tmp_path, monkeypatch, ai, image, media):
+def test_the_group_gets_the_picture_with_the_card_then_the_poll(tmp_path, monkeypatch, ai, image):
     sent, text, poll = fakes(monkeypatch)
     ai.codex = json.dumps(GOOD)
 
     async def body(db):
         await picture(db, caption="סקר על זה")
+        image.reset_mock()
         await say(db, "בדיקה")
+        (idea,) = await db.list_event_ideas()
         method, kw = sent[0]
-        assert method == "send_photo" and kw["parse_mode"] == "HTML" and "http" not in kw["caption"]
-        assert "<b>Vinyl night</b>" in kw["caption"] and kw["reply_markup"].inline_keyboard
+        assert method == "send_photo" and kw["caption"] == idea_post.telegram_card(idea)[0] and "http" not in kw["caption"]
+        assert kw["reply_markup"].inline_keyboard[0][0].callback_data == f"idea_{idea['id']}"
         chat, url, caption = image.await_args.args
         assert chat == "222@g.us" and url.startswith("https://botson.example/media/covers/")
-        assert "*Vinyl night*" in caption and "http" not in caption and not text.await_count  # caption carried the text
-        assert poll.await_args.args[2] == [o["text"] for o in event_ideas.cfg()["one_idea_poll"]]
+        assert caption == idea_post.whatsapp_card(idea) and "http" not in caption
+        assert not _sent_to(text, "222@g.us")  # the card is the picture's caption
+        assert poll.await_args.args[0] == "222@g.us" and poll.await_args.args[2] == shared_events.poll_options()
     run(tmp_path, body)
 
 
-def test_a_long_post_goes_as_the_picture_then_the_text(tmp_path, monkeypatch, ai, image):
+def test_a_long_card_goes_as_the_picture_then_the_text_like_an_event(tmp_path, monkeypatch, ai, image):
     sent, text, poll = fakes(monkeypatch)
     ai.codex = json.dumps({**GOOD, "description": "מילים " * 150})
-    monkeypatch.setitem(__import__("bot.utils.shared_events", fromlist=["x"]).member_cfg(), "caption_max_chars", 100)
     import bot.handlers.calendar as cal
 
     monkeypatch.setattr(cal, "caption_fits", lambda t: len(t) <= 100)
 
     async def body(db):
         await picture(db, caption="סקר על זה")
+        image.reset_mock()
         await say(db, "בדיקה")
         assert [m for m, _ in sent] == ["send_photo", "send_message"] and "caption" not in sent[0][1]
-        assert image.await_args.args[2] == "" and "Vinyl night" in text.await_args.args[1]
+        assert image.await_args.args[2] == "" and _sent_to(text, "222@g.us")[0].args[1].startswith("📅 Vinyl night")
     run(tmp_path, body)
 
 
 # ── Telegram ──
 
 def test_telegram_admin_picture_with_a_poll_caption(tmp_path, monkeypatch, ai):
-    fakes(monkeypatch)
+    sent, *_ = fakes(monkeypatch)
     ai.codex = json.dumps(GOOD)
     monkeypatch.setattr(event_requests, "ADMIN_IDS", [999])
     file = SimpleNamespace(download_as_bytearray=AsyncMock(return_value=bytearray(PNG)))
@@ -264,11 +276,15 @@ def test_telegram_admin_picture_with_a_poll_caption(tmp_path, monkeypatch, ai):
                                effective_chat=SimpleNamespace(type="private", id=user)), msg
 
     async def body(db):
+        bot = SimpleNamespace(send_message=AsyncMock())
         u, msg = update(999)
-        await event_requests.handle_private_photo(u, SimpleNamespace(bot_data={"db": db}))
-        assert "Vinyl night" in msg.reply_text.await_args.args[0] and "/p/" in msg.reply_text.await_args.args[0]
+        await event_requests.handle_private_photo(u, SimpleNamespace(bot_data={"db": db}, bot=bot))
+        method, kw = sent[0]
+        assert method == "send_photo" and kw["chat_id"] == 999 and kw["caption"].startswith("📅 Vinyl night")
+        assert "/p/" in bot.send_message.await_args.kwargs["text"]
+        sent.clear()
         u2, msg2 = update(5)
-        await event_requests.handle_private_photo(u2, SimpleNamespace(bot_data={"db": db}))
-        msg2.reply_text.assert_not_awaited()
+        await event_requests.handle_private_photo(u2, SimpleNamespace(bot_data={"db": db}, bot=bot))
+        msg2.reply_text.assert_not_awaited() and not sent
     run(tmp_path, body)
     assert ep  # the picture reader the tests fake

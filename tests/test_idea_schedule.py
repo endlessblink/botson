@@ -90,8 +90,8 @@ def test_a_time_in_the_request_shows_in_the_preview_and_his_answer_schedules_it(
     async def body(db):
         r = await say(db, f"סקר עניין מחר ב12: {IDEAS}")
         when = idea_schedule.when_text(datetime(2026, 11, 30, 12, 0, tzinfo=IL))
-        assert load_copy("event_ideas", "chat_when_line", when=when) in r["text"]
-        assert "*הליכה בגורדון*" in r["text"] and when.endswith("12:00") and "30.11" in when
+        assert load_copy("event_ideas", "chat_line_at", when=when) in r["text"]
+        assert "📅 הליכה בגורדון" in r["text"] and when.endswith("12:00") and "30.11" in when
         done = await say(db, "אמיתי")
         assert done["text"] == load_copy("event_ideas", "chat_scheduled", n=2, when=when,
                                          where=load_copy("event_ideas", "chat_where_real"))
@@ -114,7 +114,7 @@ def test_the_time_can_come_with_the_answer_or_on_its_own(tmp_path, monkeypatch, 
                                               where=load_copy("event_ideas", "chat_where_test"))[:8])
         await say(db, f"סקר עניין: {IDEAS}", user="op2")
         again = await say(db, "היום ב20:30", user="op2")  # just a time: the same preview, now with the hour
-        assert "20:30" in again["text"] and "*הליכה בגורדון*" in again["text"]
+        assert "20:30" in again["text"] and "📅 הליכה בגורדון" in again["text"]
         assert len(await db.list_scheduled_by_type("idea_check")) == 1  # still waiting for his answer
     run(tmp_path, body)
 
@@ -136,7 +136,7 @@ def test_no_time_still_posts_right_after_his_answer(tmp_path, monkeypatch, clock
 
     async def body(db):
         r = await say(db, f"סקר עניין: {IDEAS}")
-        assert load_copy("event_ideas", "chat_when_now") in r["text"]
+        assert load_copy("event_ideas", "chat_line_now") in r["text"]
         await say(db, "בדיקה")
         assert sent[0][1]["chat_id"] == TEST and await db.list_scheduled_by_type("idea_check") == []
     run(tmp_path, body)
@@ -220,6 +220,7 @@ def test_a_failed_post_is_reported(tmp_path, monkeypatch):
     async def boom(*a, **k):
         raise RuntimeError("down")
     monkeypatch.setattr("bot.utils.topic_guard.safe_send", boom)
+    monkeypatch.setattr("bot.handlers.calendar.safe_send", boom)
     poll.side_effect = RuntimeError("down")
 
     async def body(db):
@@ -298,8 +299,8 @@ THREE = "סקר עניין מחר ב12: הליכה בגורדון, ערב משח
 
 
 def titles(text):
-    """The bold idea titles of the post part of a preview (the post has no numbers)."""
-    return re.findall(r"^\*([^*]+)\*", text, re.M)
+    """The idea titles of a preview: each card's first line (the event card's 📅 line)."""
+    return re.findall(r"^📅 (.+)$", text, re.M)
 
 
 @pytest.mark.parametrize("fix,want_titles,want_time", [
@@ -345,7 +346,7 @@ def test_a_fix_to_an_approved_check_holds_it_until_approved_again(tmp_path, monk
         await say(db, "אמיתי")
         rid = (await db.list_scheduled_by_type("idea_check"))[0]["id"]
         r = await say(db, "תוריד את 1")
-        assert r["text"].startswith(load_copy("event_ideas", "chat_edit_reapprove"))
+        assert load_copy("event_ideas", "chat_edit_reapprove") in r["line"]
         assert titles(r["text"]) == ["ערב משחקי קופסה", "טיול לירושלים"]
         assert (await db.get_scheduled_message(rid))["status"] == "draft"
         d, t = _due_now()

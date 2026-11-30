@@ -53,13 +53,28 @@ def _clip(text, key: str, default: int) -> str:
 # ── the operator's ideas ──
 
 def clean_idea(data: dict) -> tuple[dict, str | None]:
-    """The idea's fields made safe and short; the second value is a copy key of the error, if any."""
+    """The idea's fields made safe and short; the second value is a copy key of the error, if any.
+    event_date / event_time / place are kept only when exact (an ISO date, HH:MM, a venue), so the
+    idea can be shown as the same card as an event."""
+    from datetime import date as _date
+
     place = IN_PERSON if str(data.get("place_type") or "") != ONLINE else ONLINE
+    event_date = str(data.get("event_date") or "").strip() or None
+    try:
+        event_date = _date.fromisoformat(event_date).isoformat() if event_date else None
+    except ValueError:
+        event_date = None
+    event_time = str(data.get("event_time") or "").strip() or None
+    if event_time and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", event_time):
+        event_time = None
     fields = {
         "title": _clip(data.get("title"), "title_max_chars", 80),
         "when_text": _clip(data.get("when_text"), "when_max_chars", 40) or None,
         "place_type": place,
         "city": (_clip(data.get("city"), "city_max_chars", 40) or None) if place == IN_PERSON else None,
+        "place": (_clip(data.get("place"), "place_max_chars", 80) or None) if place == IN_PERSON else None,
+        "event_date": event_date,
+        "event_time": event_time if event_date else None,
         "description": str(data.get("description") or "").strip()[: _limit("description_max_chars", 300)] or None,
         "cover_path": str(data.get("cover_path") or "").strip() or None,
         "link": str(data.get("link") or "").strip() or None,
@@ -286,9 +301,11 @@ def _fits(text: str) -> bool:
 def poll_spec(ideas: list[dict]) -> tuple[str, list[list], bool]:
     """(question, [[idea_id, option text, level], ...], several answers allowed) for the WhatsApp poll.
     Several ideas: one option per idea, several answers. One idea: its configured answers."""
-    if len(ideas) == 1:
-        options = [[ideas[0].get("id"), str(o["text"]), str(o.get("counts") or "no")]
-                   for o in cfg().get("one_idea_poll") or []]
+    if len(ideas) == 1:  # the event poll's own answers, with the event's emoji
+        from .shared_events import poll_options as event_answers
+
+        yes, maybe, no = event_answers()
+        options = [[ideas[0].get("id"), yes, "yes"], [ideas[0].get("id"), maybe, "maybe"], [ideas[0].get("id"), no, "no"]]
         return load_copy("event_ideas", "wa_poll_question_one"), options, False
     return load_copy("event_ideas", "wa_poll_question"), [[i, t, "yes"] for i, t in poll_options(ideas)], True
 
@@ -321,13 +338,14 @@ def poll_options(ideas: list[dict]) -> list[list]:
 
 
 async def publish(bot, db, mode: str | None, *, ideas: list[dict] | None = None) -> dict:
-    """Post the open ideas (or just `ideas`, e.g. the ones the operator wrote in a chat) to the
-    Telegram and WhatsApp groups of `mode` ('real' / 'test')."""
+    """Post the open ideas (or just `ideas`, e.g. the ones the operator wrote in a chat) to the groups
+    of `mode` ('real' / 'test') exactly like an event: each idea as the event card (picture with the
+    card as its caption), then on WhatsApp one poll as its own message; on Telegram each card has
+    its interest button."""
     import os
 
-    from . import whatsapp_sender
+    from . import idea_post, whatsapp_sender
     from .shared_events import stanza_of, targets_for
-    from .topic_guard import safe_send
 
     ideas = (ideas if ideas is not None else await db.list_event_ideas("open"))[
         : min(_limit("max_published", 10), whatsapp_sender.POLL_MAX_OPTIONS)]
@@ -342,22 +360,12 @@ async def publish(bot, db, mode: str | None, *, ideas: list[dict] | None = None)
             routing = await db.get_handler_routing("events_publish")
             topic = routing["play_topic_id"] if routing else None
         counts = await db.idea_interest_counts()
-        text = post_text(ideas, extra=load_copy("event_ideas", "tg_hint"), platform="telegram")
-        markup = telegram_markup(ideas, counts)
-        cover = _cover_file(ideas)
-        if cover and _fits(text):  # the picture with the post under it, and the buttons
-            with cover.open("rb") as f:
-                sent = await safe_send(bot, db, "send_photo", chat_id=chat_id, message_thread_id=topic, photo=f,
-                                       caption=text, parse_mode="HTML", reply_markup=markup)
-        else:
-            if cover:  # too long to sit under a picture: the picture first, then the post
-                with cover.open("rb") as f:
-                    await safe_send(bot, db, "send_photo", chat_id=chat_id, message_thread_id=topic, photo=f)
-            sent = await safe_send(bot, db, "send_message", chat_id=chat_id, message_thread_id=topic, text=text,
-                                   parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
-        await db.save_idea_post(platform="telegram", target=tg_target, chat_id=str(chat_id),
-                                message_id=str(sent.message_id), poll_stanza=None,
-                                ideas=json.dumps([[i["id"], i["title"]] for i in ideas], ensure_ascii=False))
+        for idea in ideas:
+            sent = await idea_post.send_telegram_card(bot, db, chat_id, idea, topic=topic,
+                                                      markup=telegram_markup([idea], counts))
+            await db.save_idea_post(platform="telegram", target=tg_target, chat_id=str(chat_id),
+                                    message_id=str(sent.message_id), poll_stanza=None,
+                                    ideas=json.dumps([[idea["id"], idea["title"]]], ensure_ascii=False))
         result["telegram"] = "ok"
     except Exception as exc:
         logger.exception("event_ideas: Telegram publish failed")
@@ -365,18 +373,7 @@ async def publish(bot, db, mode: str | None, *, ideas: list[dict] | None = None)
     try:
         chat = whatsapp_sender.resolve_chat_id(wa_target)
         question, options, multiple = poll_spec(ideas)
-        wa_text, cover_url = post_text(ideas), _cover_url(ideas)
-        if cover_url:  # the picture with the post as its caption (when it fits), then the poll
-            fits = _fits(wa_text)
-            try:
-                await whatsapp_sender.send_image(chat, cover_url, wa_text if fits else "")
-            except Exception:
-                logger.warning("event_ideas: WhatsApp picture failed, sending the text only", exc_info=True)
-                fits = False
-            if not fits:
-                await whatsapp_sender.send_text(chat, wa_text)
-        else:
-            await whatsapp_sender.send_text(chat, wa_text)
+        await idea_post.send_whatsapp_cards(chat, ideas)
         poll_id = await whatsapp_sender.send_poll(chat, question, [o[1] for o in options], multiple=multiple)
         stanza = stanza_of(poll_id)
         if not stanza:

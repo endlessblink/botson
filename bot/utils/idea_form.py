@@ -121,32 +121,50 @@ def save_cover(picture: bytes, ext: str, media_dir: Path) -> str:
     return f"covers/{name}"
 
 
-def idea_from_fields(fields: dict, *, title_hint: str = "", cover_path: str | None = None) -> dict | None:
-    """The picture reader's form fields as one idea: title, when, city, description, cover."""
-    from datetime import date
-
+def idea_from_fields(fields: dict, *, title_hint: str = "", cover_path: str | None = None,
+                     caption: str = "") -> dict | None:
+    """The picture reader's form fields as one idea, read the way an event is: title, exact date and
+    time, venue and city, the event's own text (his request words and a repeated date taken out)."""
     from .event_ideas import clean_idea
-    from .idea_chat import _city_in
+    from .idea_chat import _city_in, clean_description
 
-    when = None
-    if fields.get("event_date"):
-        try:
-            d = date.fromisoformat(fields["event_date"])
-            when = f"{d.day}.{d.month}" + (f" {fields['event_time']}" if fields.get("event_time") else "")
-        except ValueError:
-            when = None
     place = str(fields.get("location") or "")
     city = _city_in(place) if place else None
-    if place and not city:
-        city = place.rsplit(",", 1)[-1].strip()
-    title = title_hint or str(fields.get("title") or "")
+    venue = venue_of(place, city)
     online = bool(fields.get("online_link"))
-    data, err = clean_idea({"title": title, "when_text": when, "city": None if online else city,
+    title = title_hint or str(fields.get("title") or "")
+    description = clean_description(str(fields.get("description") or ""), caption=caption,
+                                    event_date=fields.get("event_date"), event_time=fields.get("event_time"),
+                                    drop=[title, place])
+    data, err = clean_idea({"title": title, "event_date": fields.get("event_date"), "event_time": fields.get("event_time"),
+                            "city": None if online else city, "place": None if online else venue,
                             "place_type": "online" if online else "in_person",
-                            "description": fields.get("description"), "cover_path": cover_path})
+                            "description": description, "cover_path": cover_path})
     if err:
         return None
-    return {k: data[k] for k in ("title", "when_text", "city", "place_type", "description", "cover_path")}
+    return {k: data[k] for k in ("title", "when_text", "event_date", "event_time", "place", "city", "place_type",
+                                 "description", "cover_path")}
+
+
+def venue_of(location: str, city: str | None) -> str | None:
+    """The venue part of a place the reader gave ("בר גיורא, תל אביב" -> "בר גיורא")."""
+    from .idea_chat import _city_aliases
+
+    text = str(location or "")
+    if city:
+        for name in sorted([k for k, v in _city_aliases().items() if v == city] + [city], key=len, reverse=True):
+            text = text.replace(name, " ")
+    text = " ".join(text.split()).strip(" ,.-")
+    prefixes = str(chat_cfg_prefixes())
+    if len(text) > 1 and text[-1:] in prefixes and text[-2] == " ":  # a city's prefix letter left behind ("בר גיורא ב")
+        text = text[:-2].strip(" ,")
+    return text or None
+
+
+def chat_cfg_prefixes() -> str:
+    from .idea_chat import chat_cfg
+
+    return str(chat_cfg().get("word_prefixes") or "")
 
 
 async def offer_from_picture(db, *, platform: str, user_id: str, picture: bytes, ext: str, caption: str,
@@ -162,7 +180,7 @@ async def offer_from_picture(db, *, platform: str, user_id: str, picture: bytes,
     topic = idea_chat._topic(head)
     if topic.lower() in {str(w).lower() for w in cfg().get("topic_ignore") or []}:
         topic = ""
-    idea = idea_from_fields(fields, title_hint=topic, cover_path=cover)
+    idea = idea_from_fields(fields, title_hint=topic, cover_path=cover, caption=caption)
     pending = await db.get_idea_chat_pending(platform=platform, user_id=user_id)
     at = None
     if pending and pending["stage"] == "ideas":

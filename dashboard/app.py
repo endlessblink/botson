@@ -3788,9 +3788,13 @@ async def agent_event_picture(request: Request, db: Database = Depends(get_db)):
 
     if operator and await idea_form.picture_wanted(db, platform="whatsapp", user_id=requester, caption=caption):
         # The operator's screenshot for a poll: read it into an idea, keep it as the cover, show the preview.
-        work = idea_form.offer_from_picture(db, platform="whatsapp", user_id=requester, picture=picture, ext=ext,
-                                            caption=caption, media_dir=MEDIA_DIR,
-                                            codex_bin=_codex_binary_path() or "codex")
+        async def work_then_send():
+            r = await idea_form.offer_from_picture(db, platform="whatsapp", user_id=requester, picture=picture, ext=ext,
+                                                   caption=caption, media_dir=MEDIA_DIR,
+                                                   codex_bin=_codex_binary_path() or "codex")
+            return await _send_idea_preview(requester, r)
+
+        work = work_then_send()
         job_id = secrets.token_hex(8)
         _EVENT_PICTURE_JOBS[job_id] = {"status": "pending", "created": time.time()}
         _EVENT_PICTURE_JOBS[job_id]["task"] = asyncio.create_task(_run_event_text_job(job_id, work))
@@ -3927,8 +3931,20 @@ async def agent_idea_chat(request: Request, db: Database = Depends(get_db)):
         raise HTTPException(status_code=403, detail="private WhatsApp chats only")
     if data.get("operator") is not True:
         raise HTTPException(status_code=403, detail="operator only")
-    return await idea_chat.handle(db, platform="whatsapp", user_id=requester, text=str(data.get("text") or ""),
-                                  bot_factory=lambda: Bot(os.getenv("BOT_TOKEN", "")))
+    r = await idea_chat.handle(db, platform="whatsapp", user_id=requester, text=str(data.get("text") or ""),
+                               bot_factory=lambda: Bot(os.getenv("BOT_TOKEN", "")))
+    return await _send_idea_preview(requester, r)
+
+
+async def _send_idea_preview(chat_id: str, r: dict) -> dict:
+    """A preview goes to his private chat the way the group will get it (the cards, the real poll,
+    one line without a link preview); Botty then sends nothing. Anything else Botty replies as text."""
+    if r.get("status") != "preview":
+        return r
+    from bot.utils import idea_post
+
+    await idea_post.render_whatsapp(chat_id, r)
+    return {"status": "sent"}
 
 
 @app.post("/api/agent/trusted-link")

@@ -123,11 +123,18 @@ def when_text(at: datetime) -> str:
 
 # ── the scheduled row ──
 
+def _cards_text(ideas: list[dict]) -> str:
+    """What the row shows in the calendar: the same cards the group will get."""
+    from .idea_post import whatsapp_card
+
+    return "\n\n".join(whatsapp_card(i) for i in ideas)
+
+
+
 async def schedule(db, *, ideas: list[dict], mode: str, at: datetime, platform: str, user_id: str) -> int:
-    from .event_ideas import post_text
 
     return await db.create_scheduled_message(
-        text=post_text(ideas), message_type=MESSAGE_TYPE, channel_topic_id=None,
+        text=_cards_text(ideas), message_type=MESSAGE_TYPE, channel_topic_id=None,
         target_group="test" if mode == "test" else "main",
         scheduled_date=at.strftime("%Y-%m-%d"), scheduled_time=at.strftime("%H:%M"), created_by="idea_chat",
         poll_options=json.dumps({"ideas": ideas, "mode": mode, "platform": platform, "user_id": str(user_id)},
@@ -158,13 +165,12 @@ def idea_line(idea: dict) -> str:
 
 async def update(db, row_id: int, *, ideas: list[dict], mode: str, at: datetime, status: str = "scheduled") -> bool:
     """New content / time for a check that has not gone out yet; status "draft" holds it back."""
-    from .event_ideas import post_text
 
     row = await db.get_scheduled_message(int(row_id))
     if not row or row.get("message_type") != MESSAGE_TYPE or row.get("status") not in ("scheduled", "draft"):
         return False
     data = {**json.loads(row.get("poll_options") or "{}"), "ideas": ideas, "mode": mode}
-    await db.update_scheduled_message(int(row_id), text=post_text(ideas), status=status,
+    await db.update_scheduled_message(int(row_id), text=_cards_text(ideas), status=status,
                                       target_group="test" if mode == "test" else "main",
                                       scheduled_date=at.strftime("%Y-%m-%d"), scheduled_time=at.strftime("%H:%M"),
                                       poll_options=json.dumps(data, ensure_ascii=False))

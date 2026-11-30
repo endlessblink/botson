@@ -237,8 +237,11 @@ def row_problem(target: str, message_type: str, *, text: str = "", poll_options=
     return None
 
 
-async def send_text(chat_id: str, text: str) -> str | None:
-    return await _post("/api/sendText", {"chatId": chat_id, "text": rtl_text(text)})
+async def send_text(chat_id: str, text: str, *, link_preview: bool = True) -> str | None:
+    payload = {"chatId": chat_id, "text": rtl_text(text)}
+    if not link_preview:  # a private line with a form link: no preview card above it
+        payload["linkPreview"] = False
+    return await _post("/api/sendText", payload)
 
 
 async def send_image(chat_id: str, image_url: str, caption: str) -> str | None:
