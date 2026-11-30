@@ -251,11 +251,33 @@ def described_idea(title_text: str, description: str) -> dict | None:
             when = m.group(0)
     city = head.get("city") or _city_in(f"{title_text} {description}")
     event_date, event_time = exact_date(when)
-    description = clean_description(" ".join(description.split()), event_date=event_date, event_time=event_time)
-    fields, err = clean_idea({"title": head["title"], "when_text": when, "city": city, "event_date": event_date,
-                              "event_time": event_time, "description": description})
-    return None if err else {k: fields[k] for k in ("title", "when_text", "event_date", "event_time", "city",
+    place, description = place_clause(" ".join(description.split()), city)
+    description = clean_description(description, event_date=event_date, event_time=event_time)
+    fields, err = clean_idea({"title": head["title"], "when_text": when, "city": city, "place": place,
+                              "event_date": event_date, "event_time": event_time, "description": description})
+    return None if err else {k: fields[k] for k in ("title", "when_text", "event_date", "event_time", "place", "city",
                                                      "place_type", "description")}
+
+
+def place_clause(text: str, city: str | None) -> tuple[str | None, str]:
+    """The venue written next to the city ("..., בר גיורא בת"א. עולה ...") -> ("בר גיורא", the text
+    without that clause). Only a short clause counts (place_max_words); otherwise nothing is taken."""
+    if not city:
+        return None, text
+    names = [k for k, v in _city_aliases().items() if v == city] + [city]
+    prefixes = re.escape(str(chat_cfg().get("word_prefixes") or ""))
+    city_re = "|".join(re.escape(n) for n in sorted(set(names), key=len, reverse=True))
+    for m in re.finditer(r"[^,.;\n]+", text):
+        clause = m.group(0)
+        hit = re.search(rf"(?<!\w)[{prefixes}]?(?:{city_re})(?!\w)", clause)
+        if not hit:
+            continue
+        venue = " ".join((clause[: hit.start()] + " " + clause[hit.end():]).split()).strip(" ,-")
+        if not venue or len(venue.split()) > int(chat_cfg().get("place_max_words", 4)):
+            return None, text
+        rest = (text[: m.start()].rstrip(" ,") + text[m.end():]).strip(" ,")
+        return venue, re.sub(r"\s+([,.])", r"\1", rest)
+    return None, text
 
 
 def _ideas_part(text: str) -> str:

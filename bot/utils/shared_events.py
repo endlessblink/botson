@@ -174,7 +174,10 @@ def _card_lines(*, title: str, description: str | None, event_date: str | None, 
         d = date.fromisoformat(event_date)
         days = load_copy("member_events", "day_names")
         day = days[(d.weekday() + 1) % 7] if isinstance(days, list) and len(days) == 7 else ""
-        lines.append(load_copy("member_events", "card_when", day=day, date=f"{d.day}.{d.month}", time=event_time or ""))
+        if event_time:
+            lines.append(load_copy("member_events", "card_when", day=day, date=f"{d.day}.{d.month}", time=event_time))
+        else:  # no time: no dangling separator
+            lines.append(load_copy("member_events", "card_when_no_time", day=day, date=f"{d.day}.{d.month}"))
     elif when_text:
         lines.append(load_copy("member_events", "card_when_free", when=when_text))
     if location:

@@ -334,7 +334,7 @@ def test_the_card_is_the_event_card_for_the_same_fields(tmp_path, monkeypatch):
     assert idea_post.whatsapp_card(idea) == shared_events.format_card(**fields)
     card = idea_post.whatsapp_card(idea).split("\n")
     assert card[0] == "📅 פאב קוויז" and card[1].startswith("🕒 יום ") and "15.12" in card[1]
-    assert card[2] == shared_events.load_copy("member_events", "card_where", location="תל אביב")
+    assert card[2] == shared_events.load_copy("member_events", "card_where", location="בר גיורא, תל אביב")
     assert "15.12" not in idea["description"] and "אני רוצה" not in idea["description"]
 
 
@@ -409,3 +409,30 @@ def test_several_idea_votes_still_land_per_idea(tmp_path, monkeypatch):
         assert await event_ideas.whatsapp_vote(db, post, "a@lid", ["הליכה בגורדון", "טיול לירושלים"], "דנה") == [ids[0], ids[2]]
         assert (await db.idea_interest_counts()) == {ids[0]: 1, ids[2]: 1}
     run(tmp_path, body)
+
+
+def test_noams_pub_quiz_card_exactly(tmp_path, monkeypatch):
+    monkeypatch.setattr(idea_chat, "_now", lambda: __import__("datetime").datetime(2026, 11, 30, 10, 0))
+    (idea,) = idea_chat.ideas_in_request(PUB)
+    assert idea_post.whatsapp_card(idea) == "\n".join([
+        "📅 פאב קוויז",
+        "🕒 יום שלישי, 15.12",
+        "📍 בר גיורא, תל אביב",
+        "",
+        'תחרות טריוויה בין קבוצות שנערכת בפאב באווירה מדהימה. עולה 60 ש"ח, עד 6 שחקנים',
+    ])
+    assert "בר גיורא" not in idea["description"]
+
+
+def test_an_event_card_without_a_time_has_no_dangling_separator_and_with_one_is_unchanged():
+    base = dict(title="ערב", description=None, event_date="2026-12-15", location=None, link=None, by=None)
+    assert shared_events.format_card(**base, event_time=None).split("\n")[1] == load_copy(
+        "member_events", "card_when_no_time", day="שלישי", date="15.12")
+    assert not shared_events.format_card(**base, event_time=None).split("\n")[1].endswith("· ")
+    assert shared_events.format_card(**base, event_time="20:00").split("\n")[1] == load_copy(
+        "member_events", "card_when", day="שלישי", date="15.12", time="20:00")
+
+
+def test_a_long_clause_with_the_city_is_not_taken_for_a_venue():
+    place, rest = idea_chat.place_clause("נפגשים בפארק הגדול ליד האגם הכחול בתל אביב, מביאים אוכל", "תל אביב")
+    assert place is None and "בתל אביב" in rest

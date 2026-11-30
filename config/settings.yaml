@@ -128,6 +128,7 @@ event_ideas:
     # The subject named in the request itself becomes the idea's title: "סקר על X" -> X.
     topic_words: ["סקר על", "סקר בנושא", "סקר לגבי", "סקר ל", "עניין ב", "מתעניין ב", "מתעניינים ב", "מתעניינת ב"]
     list_item_max_words: 5     # comma items longer than this mean one described idea, not a list
+    place_max_words: 4         # a venue next to the city ("בר גיורא בת״א") is at most this many words
     title_max_words: 6         # a described idea with no named subject: its first words become the title
     city_aliases: {"ת\"א": "תל אביב", "ת״א": "תל אביב", "תל-אביב": "תל אביב", "י-ם": "ירושלים", "ב\"ש": "באר שבע", "ב״ש": "באר שבע", "ראשל\"צ": "ראשון לציון", "פ\"ת": "פתח תקווה"}
     check_words: ["לבדוק", "בודק", "בודקת", "נבדוק", "לשאול", "לסקר", "סקר"]
@@ -901,6 +902,7 @@ copy:
     # Event card (Telegram + WhatsApp). {day} comes from day_names.
     day_names: ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
     card_when: "🕒 יום {day}, {date} · {time}"
+    card_when_no_time: "🕒 יום {day}, {date}"
     card_when_free: "🕒 {when}"   # an idea with no exact date: its "when" as written
     card_where: "📍 {location}"
     card_where_online: "💻 {location}"
