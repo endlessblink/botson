@@ -136,12 +136,15 @@ async def prepare_week(bot, db: Database, *, force: bool = False) -> int:
         except Exception as error:  # noqa: BLE001 - tell the operator, never crash the bot
             logger.exception("question bank generation failed")
             await _dm(bot, reviewers, _c("generation_failed", reason=str(error)[:200]))
+            await _push(db, "push_failed")
             return 0
         proposed = [r for r in rows if r["status"] == "proposed"]
         if not proposed:
             await _dm(bot, reviewers, _c("nothing_generated", week=week))
+            await _push(db, "push_failed")
             return 0
         await _send_cards(bot, db, cfg, reviewers, week, rows)
+        await _push(db, "push_ready", count=len(proposed))
         return len(proposed)
 
 
@@ -218,6 +221,13 @@ def _card_buttons(row_id: int) -> InlineKeyboardMarkup:
 
 def _undo_button(row_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton(_c("btn_undo"), callback_data=f"{_CB}:u:{row_id}")]])
+
+
+async def _push(db: Database, key: str, **fmt) -> int:
+    """Phone notification that opens the review page (replaces the Telegram DM)."""
+    from ..utils import web_push
+
+    return await web_push.notify(db, _c("push_title"), _c(key, **fmt))
 
 
 async def _dm(bot, reviewers: list[int], text: str, **kwargs):
@@ -399,6 +409,7 @@ async def reminder_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     waiting = [r for r in await qb.rows_for_slots(db, ["proposed"], tomorrow) if r["slot_date"] == tomorrow]
     if waiting and not cfg.get("send_if_untouched"):
         await _dm(context.bot, _reviewers(cfg), _c("reminder", count=len(waiting)))
+        await _push(db, "push_reminder", count=len(waiting))
 
 
 async def untouched_job(context: ContextTypes.DEFAULT_TYPE) -> None:

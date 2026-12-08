@@ -25,6 +25,15 @@
   <p class="text-sm text-amber-300 mt-2">{{ c.page_target_test or '' }}</p>
   {% endif %}
 
+  <div id="push" class="mt-4" hidden>
+    <button type="button" id="push-on" class="w-full h-11 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-base" onclick="pushOn(this)" hidden>{{ c.page_push_on or '[copy missing]' }}</button>
+    <div id="push-ready" class="flex items-center justify-between gap-3" hidden>
+      <span class="text-sm text-emerald-400">{{ c.page_push_ready or '[copy missing]' }}</span>
+      <button type="button" class="h-10 px-3 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="pushTest(this)">{{ c.page_push_test or '[copy missing]' }}</button>
+    </div>
+    <p id="push-install" class="text-sm text-[#a1a1aa]" hidden>{{ c.page_push_install or '' }}</p>
+  </div>
+
   {% if not view.slots and not view.spares %}
   <div class="mt-8">
     <p class="text-base text-[#d4d4d8]">{{ c.page_empty or '' }}</p>
@@ -104,6 +113,51 @@ async function prepare(button) {
   button.textContent = response.ok ? STARTED_TEXT : ERROR_TEXT;
   if (response.ok) setTimeout(() => location.reload(), 100000);
 }
+const PUSH_BLOCKED = {{ (c.page_push_blocked or '[copy missing]')|tojson }};
+const PUSH_SENT = {{ (c.page_push_sent or '[copy missing]')|tojson }};
+
+function urlKey(base64) {
+  const pad = '='.repeat((4 - base64.length % 4) % 4);
+  const raw = atob((base64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, ch => ch.charCodeAt(0));
+}
+
+async function pushState() {
+  const box = document.getElementById('push');
+  box.hidden = false;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    document.getElementById('push-install').hidden = false;
+    return;
+  }
+  const reg = await navigator.serviceWorker.register('/questions-sw.js', {scope: '/'});
+  const sub = await reg.pushManager.getSubscription();
+  document.getElementById('push-on').hidden = !!sub;
+  document.getElementById('push-ready').hidden = !sub;
+}
+
+async function pushOn(button) {
+  button.disabled = true;
+  try {
+    if (await Notification.requestPermission() !== 'granted') { alert(PUSH_BLOCKED); button.disabled = false; return; }
+    const reg = await navigator.serviceWorker.ready;
+    const {key} = await (await fetch('/api/push/key')).json();
+    const sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: urlKey(key)});
+    const response = await fetch('/api/push/subscribe', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(sub.toJSON()),
+    });
+    if (!response.ok) throw new Error('subscribe');
+    await pushState();
+  } catch (_) { alert(ERROR_TEXT); button.disabled = false; }
+}
+
+async function pushTest(button) {
+  button.disabled = true;
+  const response = await fetch('/api/push/test', {method: 'POST'});
+  const data = response.ok ? await response.json() : {};
+  button.textContent = data.ok ? PUSH_SENT : ERROR_TEXT;
+}
+
+pushState().catch(() => {});
 </script>
 </body>
 </html>

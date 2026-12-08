@@ -18,3 +18,5 @@ python-bidi==0.6.12
 # services. Tiny dependency; not loaded at runtime.
 pytest>=7
 telethon>=1.36.0
+# Phone notifications for question review (bot/utils/web_push.py).
+pywebpush==2.5.0

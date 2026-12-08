@@ -1791,6 +1791,66 @@ async def question_bank_manifest():
     }, media_type="application/manifest+json")
 
 
+_QUESTIONS_SW = """
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (_) {}
+  event.waitUntil(self.registration.showNotification(data.title || '', {
+    body: data.body || '', dir: 'rtl', lang: 'he', icon: '/static/favicon.svg',
+    data: {url: data.url || '/questions'}, tag: 'question-bank', renotify: true,
+  }));
+});
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || '/questions';
+  event.waitUntil(clients.matchAll({type: 'window', includeUncontrolled: true}).then((list) => {
+    for (const client of list) { if (client.url.includes(url) && 'focus' in client) return client.focus(); }
+    return clients.openWindow(url);
+  }));
+});
+"""
+
+
+@app.get("/questions-sw.js")
+async def question_bank_service_worker():
+    """Service worker for the questions page: shows the weekly review notification."""
+    return Response(_QUESTIONS_SW, media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/api/push/key")
+async def push_public_key(request: Request):
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from bot.utils import web_push
+
+    return {"key": web_push.public_key()}
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(request: Request, db: Database = Depends(get_db)):
+    """The phone that turned notifications on gets the weekly question reminders."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from bot.utils import web_push
+
+    if not await web_push.subscribe(db, await request.json()):
+        raise HTTPException(status_code=400, detail="bad subscription")
+    return {"ok": True}
+
+
+@app.post("/api/push/test")
+async def push_test(request: Request, db: Database = Depends(get_db)):
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from bot.utils import web_push
+
+    copy = load_copy_block("question_bank", default={}) or {}
+    sent = await web_push.notify(db, str(copy.get("push_title") or "[copy missing]"),
+                                 str(copy.get("push_test") or "[copy missing]"))
+    return {"ok": sent > 0, "sent": sent}
+
+
 @app.post("/api/question-bank/action")
 async def question_bank_action(request: Request, db: Database = Depends(get_db)):
     """Approve / edit / swap / whatsapp / skip / undo one question. No model call."""
