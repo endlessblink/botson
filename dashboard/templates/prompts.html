@@ -61,7 +61,10 @@
             <h2 class="text-sm font-medium text-[#fafafa]">{{ qbank_copy.dashboard_title or '[copy missing]' }}</h2>
             <p class="text-xs text-[#71717a] mt-1">{{ qbank_copy.dashboard_help or '' }}</p>
         </div>
-        <button type="button" id="qbank-prepare" onclick="prepareQuestionBank()" class="border border-sky-500/30 text-sky-300 h-8 px-3 rounded-md text-xs font-medium cursor-pointer shrink-0">{{ qbank_copy.dashboard_button or '[copy missing]' }}</button>
+        <div class="flex gap-2 shrink-0">
+            <a href="/questions" class="bg-sky-600 text-white h-8 px-3 rounded-md text-xs font-medium inline-flex items-center">{{ qbank_copy.dashboard_open or '[copy missing]' }}</a>
+            <button type="button" id="qbank-prepare" onclick="prepareQuestionBank()" class="border border-sky-500/30 text-sky-300 h-8 px-3 rounded-md text-xs font-medium cursor-pointer">{{ qbank_copy.dashboard_button or '[copy missing]' }}</button>
+        </div>
     </div>
 </div>
 <script>

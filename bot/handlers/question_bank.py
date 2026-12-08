@@ -222,6 +222,8 @@ def _undo_button(row_id: int) -> InlineKeyboardMarkup:
 
 async def _dm(bot, reviewers: list[int], text: str, **kwargs):
     sent = []
+    if not qb.config().get("telegram_review"):
+        return sent  # review lives on the dashboard page (operator is leaving Telegram for admin work)
     for chat_id in reviewers:
         try:
             sent.append(await bot.send_message(chat_id=chat_id, text=text, **kwargs))
@@ -257,33 +259,10 @@ def _target(cfg: dict) -> str:
 
 
 async def approve(db: Database, row: dict, cfg: dict, *, text: str | None = None) -> int:
-    """Schedule the question for its slot. Returns the scheduled row id."""
-    body = text or row["text"]
-    target = _target(cfg)
-    topic = row.get("topic_id") if target == "main" else None
-    msg_id = await db.create_scheduled_message(
-        body, "discussion", topic, target, row["slot_date"], row["slot_time"], created_by=qb.SOURCE,
-    )
-    await qb.set_status(db, row["id"], "approved", scheduled_msg_id=msg_id, text=body)
-    return msg_id
+    return await qb.schedule(db, row, cfg, text=text)
 
 
-async def _feedback(db: Database, row: dict, verdict: str, *, corrected: str | None = None) -> None:
-    try:
-        await db.record_content_feedback(
-            source=qb.FEEDBACK_SOURCE, content_type="discussion", original_text=row["text"],
-            verdict=verdict, topic_key=row.get("category_key"), corrected_text=corrected,
-        )
-    except Exception as error:  # noqa: BLE001 - feedback capture must not block the tap
-        logger.warning("question bank feedback not stored: %s", error)
-
-
-async def _take_backup_into_slot(db: Database, row: dict) -> dict | None:
-    backup = await qb.next_backup(db, row)
-    if not backup:
-        return None
-    await qb.set_status(db, backup["id"], "proposed", slot_date=row["slot_date"], slot_time=row["slot_time"])
-    return await qb.get(db, backup["id"])
+_TAP = {"a": "approve", "s": "swap", "w": "whatsapp", "k": "skip", "u": "undo"}
 
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -312,41 +291,10 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         except Exception as error:  # noqa: BLE001 - "message is not modified" and similar
             logger.debug("question bank card edit skipped: %s", error)
 
-    if action == "w" and row["status"] == "backup" and not row.get("slot_date"):
-        # From the spares message: hand it to Botty, keep the message as is.
-        await qb.set_status(db, row_id, "whatsapp")
-        await _feedback(db, row, "accepted")
-        await query.answer(_c("card_state_whatsapp"))
-        return
-    if row["status"] != "proposed" and action != "u":
-        await query.answer()
-        return
-
-    if action == "a":
-        await approve(db, row, cfg)
-        await _feedback(db, row, "accepted")
-        await query.answer()
-        await show(await qb.get(db, row_id), "card_state_approved", _undo_button(row_id))
-    elif action in {"s", "w"}:
-        if action == "s":
-            await qb.set_status(db, row_id, "replaced")
-            await _feedback(db, row, "rejected")
-        else:
-            await qb.set_status(db, row_id, "whatsapp")
-            await _feedback(db, row, "accepted")
-        replacement = await _take_backup_into_slot(db, row)
-        if replacement:
-            await query.answer(_c("card_state_whatsapp") if action == "w" else None)
-            await show(replacement, None, _card_buttons(replacement["id"]))
-        else:
-            await query.answer(_c("no_backup"), show_alert=True)
-            await show(row, "card_state_skipped", None)
-            context.application.create_task(_refill(context.bot, db))
-    elif action == "k":
-        await qb.set_status(db, row_id, "rejected", review_note="slot skipped by operator")
-        await query.answer()
-        await show(row, "card_state_skipped", _undo_button(row_id))
-    elif action == "e":
+    if action == "e":
+        if row["status"] != "proposed":
+            await query.answer()
+            return
         await query.answer()
         prompt = await context.bot.send_message(
             chat_id=query.message.chat_id,
@@ -355,15 +303,32 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         pending = context.bot_data.setdefault("qb_edit", {})
         pending[prompt.message_id] = (row_id, query.message.chat_id, query.message.message_id)
-    elif action == "u":
-        if row["status"] == "approved" and row.get("scheduled_msg_id"):
-            await db.update_scheduled_message(int(row["scheduled_msg_id"]), status="cancelled")
-        if row["status"] in {"approved", "rejected"}:
-            await qb.set_status(db, row_id, "proposed", scheduled_msg_id=None)
+        return
+    name = _TAP.get(action)
+    result = await qb.act(db, row_id, name, cfg) if name else {"ok": False}
+    if not result["ok"]:
         await query.answer()
-        await show(await qb.get(db, row_id), None, _card_buttons(row_id))
-    else:
+        return
+    if result.get("spare"):
+        await query.answer(_c("card_state_whatsapp"))
+    elif name == "approve":
         await query.answer()
+        await show(result["row"], "card_state_approved", _undo_button(row_id))
+    elif name in {"swap", "whatsapp"}:
+        replacement = result.get("replacement")
+        if replacement:
+            await query.answer(_c("card_state_whatsapp") if name == "whatsapp" else None)
+            await show(replacement, None, _card_buttons(replacement["id"]))
+        else:
+            await query.answer(_c("no_backup"), show_alert=True)
+            await show(row, "card_state_skipped", None)
+            context.application.create_task(_refill(context.bot, db))
+    elif name == "skip":
+        await query.answer()
+        await show(row, "card_state_skipped", _undo_button(row_id))
+    else:  # undo
+        await query.answer()
+        await show(result["row"], None, _card_buttons(row_id))
 
 
 async def on_edit_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -383,8 +348,7 @@ async def on_edit_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     text = " ".join(str(message.text or "").split())
     if not row or row["status"] != "proposed" or not text:
         return
-    await approve(db, row, cfg, text=text)
-    await _feedback(db, row, "accepted_after_edit", corrected=text)
+    await qb.act(db, row_id, "edit", cfg, text=text)
     names = await _topic_names(db)
     try:
         await context.bot.edit_message_text(
@@ -418,8 +382,13 @@ async def weekly_job(context: ContextTypes.DEFAULT_TYPE) -> None:
 async def flag_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Dashboard "prepare now" writes a flag file; the bot owns the work."""
     if os.path.exists(_PREPARE_FLAG):
+        with open(_PREPARE_FLAG, encoding="utf-8") as handle:
+            kind = handle.read().strip()
         os.unlink(_PREPARE_FLAG)
-        await prepare_week(context.bot, context.bot_data["db"], force=True)
+        if kind == "refill":
+            await _refill(context.bot, context.bot_data["db"])
+        else:
+            await prepare_week(context.bot, context.bot_data["db"], force=True)
 
 
 async def reminder_job(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -478,7 +447,8 @@ def setup_jobs(app) -> None:
 
 def register(app) -> None:
     app.add_handler(CallbackQueryHandler(on_button, pattern=rf"^{_CB}:"))
-    app.add_handler(CommandHandler("questions", questions_command))
+    if qb.config().get("telegram_review"):
+        app.add_handler(CommandHandler("questions", questions_command))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.REPLY & filters.TEXT & ~filters.COMMAND,
                                    on_edit_reply), group=97)
     setup_jobs(app)

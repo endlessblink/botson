@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0a0a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>{{ c.page_title or '[copy missing]' }}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/questions/manifest.webmanifest">
+  {% include "_tailwind_cdn.html" %}
+  <style>
+    body { background:#0a0a0a; color:#fafafa; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    textarea { field-sizing: content; min-height: 4.5rem; }
+    button { transition: opacity .15s ease-out, background-color .15s ease-out; }
+    button:disabled { opacity: .45; }
+    button:focus-visible, textarea:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+  </style>
+</head>
+<body class="min-h-screen">
+<main class="max-w-xl mx-auto px-4 pt-6 pb-20">
+  <h1 class="text-2xl font-semibold">{{ c.page_title or '[copy missing]' }}</h1>
+  <p class="text-sm text-[#a1a1aa] mt-1">{{ c.page_help or '' }}</p>
+  {% if target != 'main' %}
+  <p class="text-sm text-amber-300 mt-2">{{ c.page_target_test or '' }}</p>
+  {% endif %}
+
+  {% if not view.slots and not view.spares %}
+  <div class="mt-8">
+    <p class="text-base text-[#d4d4d8]">{{ c.page_empty or '' }}</p>
+    <button type="button" class="mt-3 w-full h-12 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-base font-medium" onclick="prepare(this)">{{ c.page_prepare or '[copy missing]' }}</button>
+  </div>
+  {% endif %}
+
+  {% for slot in view.slots %}
+  {% set row = slot.current %}
+  <section class="mt-6 pt-5 border-t border-[#27272a] {% if row.status == 'rejected' %}opacity-60{% endif %}" data-id="{{ row.id }}">
+    <div class="flex items-baseline justify-between gap-3">
+      <h2 class="text-base font-semibold">{{ slot.day_name }} {{ slot.time }}</h2>
+      <span class="text-sm text-[#a1a1aa] truncate">{{ topic_names.get(row.topic_id, row.category_key) }}</span>
+    </div>
+    {% if row.status == 'proposed' %}
+    <textarea class="mt-3 w-full bg-[#18181b] border border-[#3f3f46] rounded-lg p-3 text-[17px] leading-relaxed resize-none" aria-label="{{ slot.day_name }} {{ slot.time }}" data-original="{{ row.text }}">{{ row.text }}</textarea>
+    {% if row.hook %}<p class="text-sm text-[#a1a1aa] mt-1.5">💡 {{ row.hook }}</p>{% endif %}
+    <button type="button" class="mt-3 w-full h-12 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-base font-medium" onclick="act(this,'approve')">{{ c.page_approve or '[copy missing]' }}</button>
+    <div class="grid grid-cols-3 gap-2 mt-2">
+      <button type="button" class="h-11 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'swap')">{{ c.page_swap or '[copy missing]' }}</button>
+      <button type="button" class="h-11 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'whatsapp')">{{ c.page_whatsapp or '[copy missing]' }}</button>
+      <button type="button" class="h-11 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'skip')">{{ c.page_skip or '[copy missing]' }}</button>
+    </div>
+    <p class="text-xs text-[#a1a1aa] mt-2">{% if slot.backups %}{{ (c.page_backups or '{count}').format(count=slot.backups) }}{% else %}{{ c.page_no_backups or '' }}{% endif %}</p>
+    {% else %}
+    <p class="mt-3 text-[17px] leading-relaxed">{{ row.text }}</p>
+    <div class="flex items-center justify-between mt-3">
+      <span class="text-sm {% if row.status == 'approved' %}text-emerald-400{% else %}text-[#a1a1aa]{% endif %}">{% if row.status == 'approved' %}{{ c.page_state_approved or '' }}{% else %}{{ c.page_state_skipped or '' }}{% endif %}</span>
+      <button type="button" class="h-10 px-4 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'undo')">{{ c.page_undo or '[copy missing]' }}</button>
+    </div>
+    {% endif %}
+  </section>
+  {% endfor %}
+
+  {% if view.spares %}
+  <h2 class="text-base font-semibold mt-10">{{ c.page_spares_title or '' }}</h2>
+  {% for row in view.spares %}
+  <div class="mt-3 flex items-start justify-between gap-3 py-3 border-b border-[#27272a]" data-id="{{ row.id }}">
+    <p class="text-[15px] leading-relaxed">{{ row.text }}</p>
+    {% if row.status == 'whatsapp' %}
+    <span class="shrink-0 text-sm text-emerald-400">{{ c.page_in_botty or '' }}</span>
+    {% else %}
+    <button type="button" class="shrink-0 h-10 px-3 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'whatsapp')">{{ c.page_whatsapp or '[copy missing]' }}</button>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}
+</main>
+<script>
+const ERROR_TEXT = {{ (c.page_error or '[copy missing]')|tojson }};
+const STARTED_TEXT = {{ (c.page_prepare_started or '[copy missing]')|tojson }};
+
+async function act(button, action) {
+  const card = button.closest('[data-id]');
+  const box = card.querySelector('textarea');
+  let body = {id: Number(card.dataset.id), action};
+  if (action === 'approve' && box && box.value.trim() !== box.dataset.original.trim()) {
+    body = {id: body.id, action: 'edit', text: box.value};
+  }
+  const buttons = card.querySelectorAll('button');
+  buttons.forEach(b => b.disabled = true);
+  card.setAttribute('aria-busy', 'true');
+  try {
+    const response = await fetch('/api/question-bank/action', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    });
+    if (response.ok) { location.reload(); return; }
+  } catch (_) {}
+  buttons.forEach(b => b.disabled = false);
+  card.removeAttribute('aria-busy');
+  alert(ERROR_TEXT);
+}
+
+async function prepare(button) {
+  button.disabled = true;
+  const response = await fetch('/api/question-bank/prepare', {method: 'POST'});
+  button.textContent = response.ok ? STARTED_TEXT : ERROR_TEXT;
+  if (response.ok) setTimeout(() => location.reload(), 100000);
+}
+</script>
+</body>
+</html>

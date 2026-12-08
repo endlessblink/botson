@@ -395,3 +395,105 @@ async def whatsapp_pick(db) -> dict | None:
     ) as cur:
         row = await cur.fetchone()
     return dict(row) if row else None
+
+
+# ----------------------------------------------------------------- actions ---
+# One implementation for every surface (Telegram cards, the dashboard review page).
+# None of these call a model.
+
+ACTIONS = ("approve", "edit", "swap", "whatsapp", "skip", "undo")
+
+
+async def record_feedback(db, row: dict, verdict: str, *, corrected: str | None = None) -> None:
+    try:
+        await db.record_content_feedback(
+            source=FEEDBACK_SOURCE, content_type="discussion", original_text=row["text"],
+            verdict=verdict, topic_key=row.get("category_key"), corrected_text=corrected,
+        )
+    except Exception as error:  # noqa: BLE001 - feedback capture must not block the tap
+        logger.warning("question bank feedback not stored: %s", error)
+
+
+async def schedule(db, row: dict, cfg: dict, *, text: str | None = None) -> int:
+    """Schedule the question for its slot; returns the scheduled_messages id."""
+    body = text or row["text"]
+    target = str(cfg.get("target_group") or "main")
+    topic = row.get("topic_id") if target == "main" else None
+    msg_id = await db.create_scheduled_message(
+        body, "discussion", topic, target, row["slot_date"], row["slot_time"], created_by=SOURCE,
+    )
+    await set_status(db, row["id"], "approved", scheduled_msg_id=msg_id, text=body)
+    return msg_id
+
+
+async def _backup_into_slot(db, row: dict) -> dict | None:
+    backup = await next_backup(db, row)
+    if not backup:
+        return None
+    await set_status(db, backup["id"], "proposed", slot_date=row["slot_date"], slot_time=row["slot_time"])
+    return await get(db, backup["id"])
+
+
+async def act(db, row_id: int, action: str, cfg: dict, *, text: str | None = None) -> dict:
+    """Apply one review action. Returns {"ok", "row", "replacement"?, "spare"?, "error"?}."""
+    row = await get(db, row_id)
+    if not row or action not in ACTIONS:
+        return {"ok": False, "error": "unknown"}
+    if action == "whatsapp" and row["status"] == "backup" and not row.get("slot_date"):
+        await set_status(db, row_id, "whatsapp")
+        await record_feedback(db, row, "accepted")
+        return {"ok": True, "row": await get(db, row_id), "spare": True}
+    if action == "undo":
+        if row["status"] == "approved" and row.get("scheduled_msg_id"):
+            await db.update_scheduled_message(int(row["scheduled_msg_id"]), status="cancelled")
+        if row["status"] in {"approved", "rejected"} and row.get("slot_date"):
+            await set_status(db, row_id, "proposed", scheduled_msg_id=None)
+        return {"ok": True, "row": await get(db, row_id)}
+    if row["status"] != "proposed":
+        return {"ok": False, "error": "not_open", "row": row}
+    if action == "approve":
+        await schedule(db, row, cfg)
+        await record_feedback(db, row, "accepted")
+    elif action == "edit":
+        body = " ".join(str(text or "").split())
+        if not body:
+            return {"ok": False, "error": "empty", "row": row}
+        await schedule(db, row, cfg, text=body)
+        await record_feedback(db, row, "accepted_after_edit", corrected=body)
+    elif action == "skip":
+        await set_status(db, row_id, "rejected", review_note="slot skipped by operator")
+    else:  # swap / whatsapp: the slot takes the next ready backup
+        if action == "swap":
+            await set_status(db, row_id, "replaced")
+            await record_feedback(db, row, "rejected")
+        else:
+            await set_status(db, row_id, "whatsapp")
+            await record_feedback(db, row, "accepted")
+        return {"ok": True, "row": await get(db, row_id), "replacement": await _backup_into_slot(db, row)}
+    return {"ok": True, "row": await get(db, row_id)}
+
+
+async def review_view(db, today: str) -> dict:
+    """What the review page shows: each upcoming slot with its current question, and the spares."""
+    async with db._db.execute(
+        """SELECT * FROM question_bank
+            WHERE (slot_date >= ? AND status IN ('proposed', 'approved', 'rejected', 'backup'))
+               OR (slot_date IS NULL AND status IN ('backup', 'whatsapp'))
+            ORDER BY slot_date, slot_time, id""",
+        (today,),
+    ) as cur:
+        rows = [dict(r) for r in await cur.fetchall()]
+    slots: dict[tuple[str, str], dict] = {}
+    spares = []
+    for row in rows:
+        if not row.get("slot_date"):
+            spares.append(row)
+            continue
+        slot = slots.setdefault((row["slot_date"], row["slot_time"]), {
+            "date": row["slot_date"], "time": row["slot_time"], "current": None, "backups": 0,
+        })
+        if row["status"] == "backup":
+            slot["backups"] += 1
+        elif slot["current"] is None or row["status"] in {"proposed", "approved"}:
+            slot["current"] = row
+    return {"slots": [s for s in slots.values() if s["current"]], "spares": spares}

@@ -1752,6 +1752,71 @@ async def whatsapp_summary(request: Request):
     return {"job_id": job_id, "status": "pending"}
 
 
+@app.get("/questions", response_class=HTMLResponse)
+async def question_bank_page(request: Request, db: Database = Depends(get_db)):
+    """Phone-first review of next week's questions (same actions as the Telegram cards)."""
+    if not request.session.get("authenticated"):
+        request.session["after_login"] = "/questions"
+        return RedirectResponse(url="/login", status_code=303)
+    from bot.utils import question_bank as qbank
+
+    await qbank.ensure_schema(db)
+    copy = load_copy_block("question_bank", default={}) or {}
+    names = list(copy.get("day_names") or [])
+    view = await qbank.review_view(db, datetime.now(ZoneInfo("Asia/Jerusalem")).date().isoformat())
+    for slot in view["slots"]:
+        try:
+            slot["day_name"] = names[(date.fromisoformat(slot["date"]).weekday() + 1) % 7]
+        except (ValueError, IndexError):
+            slot["day_name"] = slot["date"]
+    topic_names = {}
+    try:
+        topic_names = {int(r["topic_id"]): str(r.get("verified_name") or r.get("category_key") or "")
+                       for r in await db.get_verified_forum_topics()}
+    except Exception:
+        pass
+    return templates.TemplateResponse(request, name="questions.html", context={
+        "c": copy, "view": view, "topic_names": topic_names,
+        "target": str(qbank.config().get("target_group") or "main"),
+    })
+
+
+@app.get("/questions/manifest.webmanifest")
+async def question_bank_manifest():
+    copy = load_copy_block("question_bank", default={}) or {}
+    return JSONResponse({
+        "name": copy.get("page_title") or "Botson", "short_name": "Botson", "start_url": "/questions",
+        "display": "standalone", "dir": "rtl", "lang": "he", "background_color": "#0a0a0a",
+        "theme_color": "#0a0a0a", "icons": [{"src": "/static/favicon.svg", "sizes": "any", "type": "image/svg+xml"}],
+    }, media_type="application/manifest+json")
+
+
+@app.post("/api/question-bank/action")
+async def question_bank_action(request: Request, db: Database = Depends(get_db)):
+    """Approve / edit / swap / whatsapp / skip / undo one question. No model call."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from bot.utils import question_bank as qbank
+
+    data = await request.json()
+    try:
+        row_id = int(data.get("id"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="id required")
+    action = str(data.get("action") or "")
+    if action not in qbank.ACTIONS:
+        raise HTTPException(status_code=400, detail="unknown action")
+    await qbank.ensure_schema(db)
+    result = await qbank.act(db, row_id, action, qbank.config(), text=data.get("text"))
+    if not result["ok"]:
+        raise HTTPException(status_code=409, detail=result.get("error") or "not applied")
+    if action in {"swap", "whatsapp"} and not result.get("spare") and not result.get("replacement"):
+        # No backup left for this slot: the bot writes fresh spares in the background.
+        flag = Path(__file__).parent.parent / "data" / "question-bank.prepare"
+        flag.write_text("refill")
+    return {"ok": True}
+
+
 @app.post("/api/question-bank/prepare")
 async def question_bank_prepare(request: Request):
     """Dashboard twin of /questions: the bot writes next week's questions and DMs the cards."""

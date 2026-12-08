@@ -46,6 +46,11 @@ writer_model: sonnet
 # Seconds each tool gets before the next one is tried.
 writer_timeout_s: 300
 
+# Review happens on the dashboard page /questions (phone-first). Telegram review
+# cards and the /questions command are off: the operator is leaving Telegram as an
+# admin surface (2026-12-08). true brings the DM cards back.
+telegram_review: false
+
 # Who reviews. Empty = the bot's ADMIN_IDS.
 reviewer_ids: []
 
