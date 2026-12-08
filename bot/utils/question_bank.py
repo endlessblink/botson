@@ -299,6 +299,9 @@ async def generate_batch(db, *, generate: Callable[[str], Awaitable[str | None]]
     raw = await generate(prompt)
     candidates = parse_candidates(raw, allowed_keys)
     log = [f"writer returned {len(candidates)} usable candidates"]
+    if not candidates:
+        # Shape problems are invisible otherwise; the answer holds no member data.
+        log.append(f"writer raw head: {(raw or '')[:1200]!r}")
     kept, dropped = filter_candidates(candidates, avoid=avoid, rejection_for=rejection_for,
                                       near_duplicate=near_duplicate)
     log += [f"hard: {d}" for d in dropped]
