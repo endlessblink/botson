@@ -165,14 +165,17 @@ async def _build_rows(db: Database, cfg: dict, slots, week: str, today) -> list[
     best, misses = qb.examples(history, top=int(cfg.get("top_examples") or 0),
                                weak=int(cfg.get("weak_examples") or 0), weak_since=avoid_since)
     rejections = await qb.recent_rejections(db, int(cfg.get("rejection_examples") or 0))
+    chat = await _chat_lines(db, cfg)
     rules = "\n\n".join(b for b in (load_quality_rules_short(), render_learned_rules_block(),
                                     render_anchor_block()) if b)
     prompt = qb.build_prompt(
         template=_c("writer_prompt"),
         community_context=str((get_settings().get("bot") or {}).get("community_context") or ""),
         rules_block=rules, plan=plan, topic_names=names, best=best, misses=misses, rejections=rejections,
-        avoid=avoid, chat_lines=await _chat_lines(db, cfg), count=count, week_label=week,
+        avoid=avoid, chat_lines=chat, count=count, week_label=week,
     )
+    logger.info("question bank prompt: %d chat lines, %d best, %d misses, %d rejections, %d to avoid, %d chars",
+                len(chat), len(best), len(misses), len(rejections), len(avoid), len(prompt))
     passed, log = await qb.generate_batch(
         db, generate=lambda p: _writer(p, cfg), review=lambda batch: _review(batch, cfg), prompt=prompt, allowed_keys=set(topics),
         avoid=avoid, rejection_for=lambda t: freshness_rejection(t, scheduled_date=slots[0][0] if slots else None),
