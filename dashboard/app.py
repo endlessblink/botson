@@ -1884,7 +1884,8 @@ async def question_bank_prepare(request: Request):
         raise HTTPException(status_code=401)
     flag = Path(__file__).parent.parent / "data" / "question-bank.prepare"
     flag.parent.mkdir(parents=True, exist_ok=True)
-    flag.write_text("prepare")
+    # refill = more ready questions for the pool only; anything else = next week's slots.
+    flag.write_text("refill" if request.query_params.get("kind") == "refill" else "prepare")
     return {"ok": True}
 
 

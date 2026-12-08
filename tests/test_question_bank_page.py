@@ -93,6 +93,50 @@ class QuestionBankPageTests(unittest.TestCase):
                                      json={"id": self.ids[0], "action": "nuke"}).status_code, 400)
         client.__exit__(None, None, None)
 
+    def _add_spare(self):
+        async def run():
+            db = Database(self.db_path)
+            await db.init()
+            ids = await qb.insert_rows(db, "c", [{"text": "איזה משחק לוח הייתם מביאים לערב עם זרים?",
+                                                  "category_key": "movies", "slot_date": None,
+                                                  "slot_time": None, "status": "backup"}], {"movies": 54})
+            await db.close()
+            return ids[0]
+        return asyncio.run(run())
+
+    def test_spare_goes_to_botson_on_a_free_day(self):
+        spare = self._add_spare()
+        taken = (date.today() + timedelta(days=3)).isoformat()
+        cfg = {"enabled": True, "target_group": "test", "slots": [{"day": d, "time": "18:00"} for d in range(7)]}
+        client = self._client()
+        with patch.object(qb, "config", return_value=cfg):
+            self.assertEqual(client.post("/api/question-bank/action", json={"id": spare, "action": "botson"}).status_code, 200)
+        row = asyncio.run(self._rows(f"SELECT status, slot_date, slot_time FROM question_bank WHERE id = {spare}"))[0]
+        self.assertEqual(row["status"], "proposed")
+        self.assertEqual(row["slot_date"], (date.today() + timedelta(days=1)).isoformat())
+        self.assertNotEqual(row["slot_date"], taken)
+        self.assertEqual(row["slot_time"], "18:00")
+        self.assertIn("panel-pool", client.get("/questions").text)
+        client.__exit__(None, None, None)
+
+    def test_no_free_day_is_reported(self):
+        spare = self._add_spare()
+        client = self._client()  # default config has no slots
+        r = client.post("/api/question-bank/action", json={"id": spare, "action": "botson"})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"], "no_free_day")
+        client.__exit__(None, None, None)
+
+    def test_botti_item_can_be_taken_back(self):
+        spare = self._add_spare()
+        client = self._client()
+        client.post("/api/question-bank/action", json={"id": spare, "action": "whatsapp"})
+        self.assertEqual(asyncio.run(self._rows(f"SELECT status FROM question_bank WHERE id = {spare}"))[0]["status"], "whatsapp")
+        self.assertEqual(client.post("/api/question-bank/action", json={"id": spare, "action": "undo"}).status_code, 200)
+        row = asyncio.run(self._rows(f"SELECT status, slot_date FROM question_bank WHERE id = {spare}"))[0]
+        self.assertEqual((row["status"], row["slot_date"]), ("backup", None))
+        client.__exit__(None, None, None)
+
     def test_action_requires_login(self):
         with TestClient(dashboard_app.app) as anon:
             r = anon.post("/api/question-bank/action", json={"id": self.ids[0], "action": "approve"})

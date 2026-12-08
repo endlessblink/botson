@@ -401,7 +401,7 @@ async def whatsapp_pick(db) -> dict | None:
 # One implementation for every surface (Telegram cards, the dashboard review page).
 # None of these call a model.
 
-ACTIONS = ("approve", "edit", "swap", "whatsapp", "skip", "undo")
+ACTIONS = ("approve", "edit", "swap", "whatsapp", "botson", "skip", "undo")
 
 
 async def record_feedback(db, row: dict, verdict: str, *, corrected: str | None = None) -> None:
@@ -426,6 +426,29 @@ async def schedule(db, row: dict, cfg: dict, *, text: str | None = None) -> int:
     return msg_id
 
 
+async def free_slot(db, cfg: dict, today: date, days: int = 14) -> tuple[str, str] | None:
+    """First day from tomorrow with no Botson bank question, at that weekday's slot time."""
+    times = {}
+    for slot in cfg.get("slots") or []:
+        try:
+            times.setdefault(int(slot["day"]) % 7, str(slot["time"])[:5])
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not times:
+        return None
+    fallback = next(iter(times.values()))
+    async with db._db.execute(
+        "SELECT DISTINCT slot_date FROM question_bank WHERE slot_date > ? AND status IN ('proposed', 'approved')",
+        (today.isoformat(),),
+    ) as cur:
+        taken = {r[0] for r in await cur.fetchall()}
+    for offset in range(1, days + 1):
+        day = today + timedelta(days=offset)
+        if day.isoformat() not in taken:
+            return day.isoformat(), times.get((day.weekday() + 1) % 7, fallback)
+    return None
+
+
 async def _backup_into_slot(db, row: dict) -> dict | None:
     backup = await next_backup(db, row)
     if not backup:
@@ -443,6 +466,16 @@ async def act(db, row_id: int, action: str, cfg: dict, *, text: str | None = Non
         await set_status(db, row_id, "whatsapp")
         await record_feedback(db, row, "accepted")
         return {"ok": True, "row": await get(db, row_id), "spare": True}
+    if action == "botson" and row["status"] == "backup" and not row.get("slot_date"):
+        when = await free_slot(db, cfg, date.today())
+        if not when:
+            return {"ok": False, "error": "no_free_day", "row": row}
+        await set_status(db, row_id, "proposed", slot_date=when[0], slot_time=when[1])
+        return {"ok": True, "row": await get(db, row_id)}
+    if action == "undo" and row["status"] == "whatsapp":
+        # Not posted yet: back to the pool, Botty will not get it.
+        await set_status(db, row_id, "backup", slot_date=None, slot_time=None)
+        return {"ok": True, "row": await get(db, row_id)}
     if action == "undo":
         if row["status"] == "approved" and row.get("scheduled_msg_id"):
             await db.update_scheduled_message(int(row["scheduled_msg_id"]), status="cancelled")
@@ -496,4 +529,11 @@ async def review_view(db, today: str) -> dict:
             slot["backups"] += 1
         elif slot["current"] is None or row["status"] in {"proposed", "approved"}:
             slot["current"] = row
-    return {"slots": [s for s in slots.values() if s["current"]], "spares": spares}
+    shown = [s for s in slots.values() if s["current"]]
+    return {
+        "slots": shown,
+        "waiting": sum(1 for s in shown if s["current"]["status"] == "proposed"),
+        "pool": [r for r in spares if r["status"] == "backup"],
+        "botti": [r for r in spares if r["status"] == "whatsapp"],
+        "spares": spares,
+    }

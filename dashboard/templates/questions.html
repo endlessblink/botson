@@ -10,81 +10,140 @@
   <link rel="manifest" href="/questions/manifest.webmanifest">
   {% include "_tailwind_cdn.html" %}
   <style>
-    body { background:#0a0a0a; color:#fafafa; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    :root { --bg:#0a0a0a; --card:#141416; --line:#26262b; --muted:#a1a1aa; }
+    body { background:var(--bg); color:#fafafa; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-tap-highlight-color: transparent; }
     textarea { field-sizing: content; min-height: 4.5rem; }
-    button { transition: opacity .15s ease-out, background-color .15s ease-out; }
+    button { transition: opacity .15s ease-out, background-color .15s ease-out, transform .1s ease-out; }
+    button:active:not(:disabled) { transform: scale(.98); }
     button:disabled { opacity: .45; }
     button:focus-visible, textarea:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius: 14px; }
+    .ghost { border:1px solid #3f3f46; border-radius: 10px; }
+    .ghost:hover { background:#1c1c20; }
+    [role=tab][aria-selected=true] { background:#fafafa; color:#0a0a0a; }
+    .pill { font-size: 13px; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+    [hidden] { display:none !important; }
   </style>
 </head>
 <body class="min-h-screen">
-<main class="max-w-xl mx-auto px-4 pt-6 pb-20">
-  <h1 class="text-2xl font-semibold">{{ c.page_title or '[copy missing]' }}</h1>
-  <p class="text-sm text-[#a1a1aa] mt-1">{{ c.page_help or '' }}</p>
-  {% if target != 'main' %}
-  <p class="text-sm text-amber-300 mt-2">{{ c.page_target_test or '' }}</p>
-  {% endif %}
+<header class="sticky top-0 z-10 bg-[#0a0a0a]/95 backdrop-blur border-b border-[#1f1f23]">
+  <div class="max-w-xl mx-auto px-4 pt-4 pb-3">
+    <div class="flex items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold">{{ c.page_title or '[copy missing]' }}</h1>
+      {% if target != 'main' %}<span class="pill bg-amber-400/15 text-amber-300">{{ c.page_target_short or '' }}</span>{% endif %}
+    </div>
+    <div class="grid grid-cols-3 gap-1 mt-3 p-1 rounded-xl bg-[#18181b]" role="tablist">
+      <button type="button" role="tab" id="tab-botson" aria-controls="panel-botson" class="h-10 rounded-lg text-[15px] font-medium" onclick="showTab('botson')">
+        {{ c.page_tab_botson or '[copy missing]' }}{% if view.waiting %} · {{ view.waiting }}{% endif %}</button>
+      <button type="button" role="tab" id="tab-pool" aria-controls="panel-pool" class="h-10 rounded-lg text-[15px] font-medium" onclick="showTab('pool')">
+        {{ c.page_tab_pool or '[copy missing]' }} · {{ view.pool|length }}</button>
+      <button type="button" role="tab" id="tab-botti" aria-controls="panel-botti" class="h-10 rounded-lg text-[15px] font-medium" onclick="showTab('botti')">
+        {{ c.page_tab_botti or '[copy missing]' }}{% if view.botti %} · {{ view.botti|length }}{% endif %}</button>
+    </div>
+  </div>
+</header>
 
-  <div id="push" class="mt-4" hidden>
-    <button type="button" id="push-on" class="w-full h-11 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-base" onclick="pushOn(this)" hidden>{{ c.page_push_on or '[copy missing]' }}</button>
+<main class="max-w-xl mx-auto px-4 pt-4 pb-24">
+
+  <!-- Botson: the group's questions, day by day -->
+  <section id="panel-botson" role="tabpanel" aria-labelledby="tab-botson" class="space-y-3">
+    <p class="text-[15px] text-[var(--muted)]">{{ c.page_help or '' }}</p>
+    {% if not view.slots %}
+    <div class="card p-5">
+      <p class="text-base text-[#d4d4d8]">{{ c.page_empty or '' }}</p>
+      <button type="button" class="mt-4 w-full h-12 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-base font-medium" onclick="prepare(this,'prepare')">{{ c.page_prepare or '[copy missing]' }}</button>
+    </div>
+    {% endif %}
+    {% for slot in view.slots %}
+    {% set row = slot.current %}
+    {% set when = slot.day_name ~ ' ' ~ slot.date[8:10] ~ '.' ~ slot.date[5:7] %}
+    <article class="card {% if row.status == 'proposed' %}p-4{% else %}px-4 py-3{% endif %} {% if row.status == 'rejected' %}opacity-60{% endif %}" data-id="{{ row.id }}">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="text-[15px] font-semibold">{{ when }} <span class="font-normal text-[var(--muted)]">· {{ slot.time }}</span></h2>
+        {% if row.status == 'proposed' %}<span class="pill bg-sky-400/15 text-sky-300">{{ c.page_state_waiting or '' }}</span>
+        {% elif row.status == 'approved' %}<span class="pill bg-emerald-400/15 text-emerald-300">{{ c.page_state_approved or '' }}</span>
+        {% else %}<span class="pill bg-zinc-500/20 text-zinc-300">{{ c.page_state_skipped or '' }}</span>{% endif %}
+      </div>
+      <p class="text-[13px] text-[var(--muted)] mt-0.5 truncate">{{ topic_names.get(row.topic_id, row.category_key) }}</p>
+      {% if row.status == 'proposed' %}
+      <textarea class="mt-3 w-full bg-[#0f0f11] border border-[#3f3f46] rounded-xl p-3 text-[17px] leading-relaxed resize-none" aria-label="{{ when }}" data-original="{{ row.text }}">{{ row.text }}</textarea>
+      {% if row.hook %}<p class="text-[13px] text-[var(--muted)] mt-1.5">💡 {{ row.hook }}</p>{% endif %}
+      <button type="button" class="mt-3 w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-base font-medium" onclick="act(this,'approve')">{{ c.page_approve or '[copy missing]' }}</button>
+      <div class="grid grid-cols-3 gap-2 mt-2">
+        <button type="button" class="ghost h-11 text-sm" onclick="act(this,'swap')">{{ c.page_swap or '[copy missing]' }}</button>
+        <button type="button" class="ghost h-11 text-sm" onclick="act(this,'whatsapp')">{{ c.page_whatsapp or '[copy missing]' }}</button>
+        <button type="button" class="ghost h-11 text-sm" onclick="act(this,'skip')">{{ c.page_skip or '[copy missing]' }}</button>
+      </div>
+      <p class="text-[13px] text-[var(--muted)] mt-2">{% if slot.backups %}{{ (c.page_backups or '{count}').format(count=slot.backups) }}{% else %}{{ c.page_no_backups or '' }}{% endif %}</p>
+      {% else %}
+      <div class="flex items-end justify-between gap-3 mt-2">
+        <p class="text-[15px] leading-relaxed text-[#d4d4d8] line-clamp-2">{{ row.text }}</p>
+        <button type="button" class="ghost shrink-0 h-9 px-3 text-sm" onclick="act(this,'undo')">{{ c.page_undo or '[copy missing]' }}</button>
+      </div>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </section>
+
+  <!-- Pool: ready questions; Botson is the main use, Botti is an option -->
+  <section id="panel-pool" role="tabpanel" aria-labelledby="tab-pool" class="space-y-3" hidden>
+    <p class="text-[15px] text-[var(--muted)]">{{ c.page_pool_help or '' }}</p>
+    {% for row in view.pool %}
+    <article class="card p-4" data-id="{{ row.id }}">
+      <p class="text-[13px] text-[var(--muted)]">{{ topic_names.get(row.topic_id, row.category_key) }}</p>
+      <p class="text-[17px] leading-relaxed mt-1">{{ row.text }}</p>
+      <div class="grid grid-cols-[2fr_1fr] gap-2 mt-3">
+        <button type="button" class="h-11 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-[15px] font-medium" onclick="act(this,'botson')">{{ c.page_add_botson or '[copy missing]' }}</button>
+        <button type="button" class="ghost h-11 text-sm" onclick="act(this,'whatsapp')">{{ c.page_whatsapp or '[copy missing]' }}</button>
+      </div>
+    </article>
+    {% else %}
+    <div class="card p-5 text-[15px] text-[#d4d4d8]">{{ c.page_pool_empty or '' }}</div>
+    {% endfor %}
+    <button type="button" class="ghost w-full h-12 text-[15px]" onclick="prepare(this,'refill')">{{ c.page_more or '[copy missing]' }}</button>
+  </section>
+
+  <!-- Botti: waiting for a quiet moment in WhatsApp, not posted yet -->
+  <section id="panel-botti" role="tabpanel" aria-labelledby="tab-botti" class="space-y-3" hidden>
+    <p class="text-[15px] text-[var(--muted)]">{{ c.page_botti_help or '' }}</p>
+    {% for row in view.botti %}
+    <article class="card px-4 py-3" data-id="{{ row.id }}">
+      <p class="text-[15px] leading-relaxed">{{ row.text }}</p>
+      <div class="flex justify-end mt-2">
+        <button type="button" class="ghost h-9 px-3 text-sm" onclick="act(this,'undo')">{{ c.page_back_to_pool or '[copy missing]' }}</button>
+      </div>
+    </article>
+    {% else %}
+    <div class="card p-5 text-[15px] text-[#d4d4d8]">{{ c.page_botti_empty or '' }}</div>
+    {% endfor %}
+  </section>
+
+  <div id="push" class="mt-10 pt-5 border-t border-[#1f1f23]" hidden>
+    <button type="button" id="push-on" class="ghost w-full h-11 text-[15px]" onclick="pushOn(this)" hidden>{{ c.page_push_on or '[copy missing]' }}</button>
     <div id="push-ready" class="flex items-center justify-between gap-3" hidden>
       <span class="text-sm text-emerald-400">{{ c.page_push_ready or '[copy missing]' }}</span>
-      <button type="button" class="h-10 px-3 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="pushTest(this)">{{ c.page_push_test or '[copy missing]' }}</button>
+      <button type="button" class="ghost h-9 px-3 text-sm" onclick="pushTest(this)">{{ c.page_push_test or '[copy missing]' }}</button>
     </div>
-    <p id="push-install" class="text-sm text-[#a1a1aa]" hidden>{{ c.page_push_install or '' }}</p>
+    <p id="push-install" class="text-sm text-[var(--muted)]" hidden>{{ c.page_push_install or '' }}</p>
   </div>
-
-  {% if not view.slots and not view.spares %}
-  <div class="mt-8">
-    <p class="text-base text-[#d4d4d8]">{{ c.page_empty or '' }}</p>
-    <button type="button" class="mt-3 w-full h-12 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-base font-medium" onclick="prepare(this)">{{ c.page_prepare or '[copy missing]' }}</button>
-  </div>
-  {% endif %}
-
-  {% for slot in view.slots %}
-  {% set row = slot.current %}
-  <section class="mt-6 pt-5 border-t border-[#27272a] {% if row.status == 'rejected' %}opacity-60{% endif %}" data-id="{{ row.id }}">
-    <div class="flex items-baseline justify-between gap-3">
-      <h2 class="text-base font-semibold">{{ slot.day_name }} {{ slot.time }}</h2>
-      <span class="text-sm text-[#a1a1aa] truncate">{{ topic_names.get(row.topic_id, row.category_key) }}</span>
-    </div>
-    {% if row.status == 'proposed' %}
-    <textarea class="mt-3 w-full bg-[#18181b] border border-[#3f3f46] rounded-lg p-3 text-[17px] leading-relaxed resize-none" aria-label="{{ slot.day_name }} {{ slot.time }}" data-original="{{ row.text }}">{{ row.text }}</textarea>
-    {% if row.hook %}<p class="text-sm text-[#a1a1aa] mt-1.5">💡 {{ row.hook }}</p>{% endif %}
-    <button type="button" class="mt-3 w-full h-12 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-base font-medium" onclick="act(this,'approve')">{{ c.page_approve or '[copy missing]' }}</button>
-    <div class="grid grid-cols-3 gap-2 mt-2">
-      <button type="button" class="h-11 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'swap')">{{ c.page_swap or '[copy missing]' }}</button>
-      <button type="button" class="h-11 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'whatsapp')">{{ c.page_whatsapp or '[copy missing]' }}</button>
-      <button type="button" class="h-11 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'skip')">{{ c.page_skip or '[copy missing]' }}</button>
-    </div>
-    <p class="text-xs text-[#a1a1aa] mt-2">{% if slot.backups %}{{ (c.page_backups or '{count}').format(count=slot.backups) }}{% else %}{{ c.page_no_backups or '' }}{% endif %}</p>
-    {% else %}
-    <p class="mt-3 text-[17px] leading-relaxed">{{ row.text }}</p>
-    <div class="flex items-center justify-between mt-3">
-      <span class="text-sm {% if row.status == 'approved' %}text-emerald-400{% else %}text-[#a1a1aa]{% endif %}">{% if row.status == 'approved' %}{{ c.page_state_approved or '' }}{% else %}{{ c.page_state_skipped or '' }}{% endif %}</span>
-      <button type="button" class="h-10 px-4 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'undo')">{{ c.page_undo or '[copy missing]' }}</button>
-    </div>
-    {% endif %}
-  </section>
-  {% endfor %}
-
-  {% if view.spares %}
-  <h2 class="text-base font-semibold mt-10">{{ c.page_spares_title or '' }}</h2>
-  {% for row in view.spares %}
-  <div class="mt-3 flex items-start justify-between gap-3 py-3 border-b border-[#27272a]" data-id="{{ row.id }}">
-    <p class="text-[15px] leading-relaxed">{{ row.text }}</p>
-    {% if row.status == 'whatsapp' %}
-    <span class="shrink-0 text-sm text-emerald-400">{{ c.page_in_botty or '' }}</span>
-    {% else %}
-    <button type="button" class="shrink-0 h-10 px-3 rounded-lg border border-[#3f3f46] hover:bg-[#18181b] text-sm" onclick="act(this,'whatsapp')">{{ c.page_whatsapp or '[copy missing]' }}</button>
-    {% endif %}
-  </div>
-  {% endfor %}
-  {% endif %}
 </main>
 <script>
 const ERROR_TEXT = {{ (c.page_error or '[copy missing]')|tojson }};
 const STARTED_TEXT = {{ (c.page_prepare_started or '[copy missing]')|tojson }};
+const NO_FREE_DAY = {{ (c.page_no_free_day or c.page_error or '[copy missing]')|tojson }};
+const PUSH_BLOCKED = {{ (c.page_push_blocked or '[copy missing]')|tojson }};
+const PUSH_SENT = {{ (c.page_push_sent or '[copy missing]')|tojson }};
+const TABS = ['botson', 'pool', 'botti'];
+
+function showTab(name) {
+  if (!TABS.includes(name)) name = 'botson';
+  TABS.forEach(t => {
+    document.getElementById('panel-' + t).hidden = t !== name;
+    document.getElementById('tab-' + t).setAttribute('aria-selected', String(t === name));
+  });
+  history.replaceState(null, '', '#' + name);
+}
+showTab(location.hash.slice(1));
 
 async function act(button, action) {
   const card = button.closest('[data-id]');
@@ -96,25 +155,25 @@ async function act(button, action) {
   const buttons = card.querySelectorAll('button');
   buttons.forEach(b => b.disabled = true);
   card.setAttribute('aria-busy', 'true');
+  let detail = '';
   try {
     const response = await fetch('/api/question-bank/action', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
     });
     if (response.ok) { location.reload(); return; }
+    detail = ((await response.json().catch(() => ({}))).detail) || '';
   } catch (_) {}
   buttons.forEach(b => b.disabled = false);
   card.removeAttribute('aria-busy');
-  alert(ERROR_TEXT);
+  alert(detail === 'no_free_day' ? NO_FREE_DAY : ERROR_TEXT);
 }
 
-async function prepare(button) {
+async function prepare(button, kind) {
   button.disabled = true;
-  const response = await fetch('/api/question-bank/prepare', {method: 'POST'});
+  const response = await fetch('/api/question-bank/prepare?kind=' + kind, {method: 'POST'});
   button.textContent = response.ok ? STARTED_TEXT : ERROR_TEXT;
   if (response.ok) setTimeout(() => location.reload(), 100000);
 }
-const PUSH_BLOCKED = {{ (c.page_push_blocked or '[copy missing]')|tojson }};
-const PUSH_SENT = {{ (c.page_push_sent or '[copy missing]')|tojson }};
 
 function urlKey(base64) {
   const pad = '='.repeat((4 - base64.length % 4) % 4);
@@ -123,8 +182,7 @@ function urlKey(base64) {
 }
 
 async function pushState() {
-  const box = document.getElementById('push');
-  box.hidden = false;
+  document.getElementById('push').hidden = false;
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
     document.getElementById('push-install').hidden = false;
     return;
