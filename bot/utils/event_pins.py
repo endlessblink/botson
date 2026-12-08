@@ -200,6 +200,7 @@ async def set_manual(bot, db, event_id: int, pin: bool) -> dict:
 # ── WhatsApp ──
 
 _wa_warned: set[str] = set()
+_wa_unsupported: set[str] = set()
 
 
 def wa_cfg() -> dict:
@@ -271,6 +272,10 @@ def _wa_warn_once(e: Exception, event_id: int) -> None:
         key, why = "rights", "WhatsApp refused (no admin right to pin, or a wrong API key)"
     elif code == 404:
         key, why = f"gone:{event_id}", f"the WhatsApp post of event {event_id} is gone"
+    elif code == 501:
+        # This WAHA engine has no pin API: stop asking until the bot restarts.
+        _wa_unsupported.add("pin")
+        key, why = "unsupported", "this WhatsApp engine cannot pin messages; WhatsApp pinning paused until restart"
     else:
         key, why = f"{type(e).__name__}:{code}:{str(e)[:60]}", f"pin/unpin failed for event {event_id}"
     if key in _wa_warned:
@@ -313,7 +318,7 @@ async def sync_whatsapp(db, *, now: datetime | None = None) -> dict:
     """Bring the WhatsApp pins in line with the rules. Safe to run any number of times."""
     cfg = wa_cfg()
     done = {"pinned": [], "unpinned": []}
-    if not cfg.get("enabled", False):
+    if not cfg.get("enabled", False) or _wa_unsupported:
         return done
     now = now or _now()
     today = now.date()

@@ -1,0 +1,394 @@
+"""Question bank: weekly discussion questions written from feedback and replies.
+
+Flow (operator 2026-12-08):
+  1. Once a week Botson writes many candidates in one model call, grounded in
+     the operator's learned rules, his past rejections (with reasons), the
+     questions members replied to most and least, and the live group chat.
+  2. Hard rules + near-duplicate checks + the shared semantic reviewer filter
+     them; the survivors are spread over the week's slots, each slot with
+     ready backups.
+  3. The operator approves, swaps (next backup, instant), edits (his own text)
+     or sends a question to WhatsApp, one tap each. No model call in that path.
+  4. Every swap/edit is stored as content feedback, and reply counts of sent
+     questions steer which topics get slots next time.
+
+Storage is a single table owned by this module (`question_bank`).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import random
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+
+from .config import load_yaml
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "question-bank"
+FEEDBACK_SOURCE = "question_bank"
+
+# Row states. proposed = holds a slot and waits for the operator; backup = ready
+# replacement for a slot; approved = scheduled to Telegram; whatsapp = handed to
+# Botty's quiet-group pool; wa_used = Botty posted it; replaced/rejected = out.
+STATES = ("proposed", "backup", "approved", "whatsapp", "wa_used", "replaced", "rejected", "sent")
+
+SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS question_bank ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "batch TEXT NOT NULL, "
+    "text TEXT NOT NULL, "
+    "category_key TEXT, "
+    "topic_id INTEGER, "
+    "hook TEXT, "
+    "slot_date TEXT, "
+    "slot_time TEXT, "
+    "status TEXT NOT NULL, "
+    "scheduled_msg_id INTEGER, "
+    "review_note TEXT, "
+    "created_at TEXT NOT NULL, "
+    "decided_at TEXT"
+    ")",
+    "CREATE INDEX IF NOT EXISTS idx_question_bank_slot ON question_bank(slot_date, slot_time, status)",
+    "CREATE INDEX IF NOT EXISTS idx_question_bank_status ON question_bank(status)",
+)
+
+
+def config() -> dict:
+    try:
+        return load_yaml("question_bank.yaml") or {}
+    except Exception:  # noqa: BLE001 - a missing file means the feature is off
+        return {}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+async def ensure_schema(db) -> None:
+    for statement in SCHEMA:
+        await db._db.execute(statement)
+    await db._db.commit()
+
+
+# ---------------------------------------------------------------- learning ---
+
+@dataclass
+class TopicScore:
+    category_key: str
+    topic_id: int
+    posts: int = 0
+    replied: int = 0
+    replies: int = 0
+
+    @property
+    def rate(self) -> float:
+        return self.replied / self.posts if self.posts else 0.0
+
+
+async def sent_question_history(db, *, since: str, exclude_user_ids: Sequence[int] = ()) -> list[dict]:
+    """Every Telegram discussion/custom text the bot sent since `since`, with
+    how many distinct members (admins excluded) replied to it."""
+    exclude = {int(x) for x in exclude_user_ids}
+    async with db._db.execute(
+        """SELECT s.id, s.text, s.channel_topic_id, s.scheduled_date, pr.user_id
+             FROM scheduled_messages s
+             LEFT JOIN prompt_replies pr ON pr.scheduled_msg_id = s.id
+            WHERE s.status = 'sent' AND s.scheduled_date >= ?
+              AND s.message_type IN ('discussion', 'custom')
+              AND COALESCE(s.target_group, '') NOT LIKE 'whatsapp%'
+              AND COALESCE(s.poll_options, '') = ''""",
+        (since,),
+    ) as cur:
+        rows = await cur.fetchall()
+    by_id: dict[int, dict] = {}
+    for row in rows:
+        item = by_id.setdefault(int(row["id"]), {
+            "id": int(row["id"]), "text": str(row["text"] or "").strip(),
+            "topic_id": row["channel_topic_id"], "date": row["scheduled_date"], "repliers": set(),
+        })
+        if row["user_id"] is not None and int(row["user_id"]) not in exclude:
+            item["repliers"].add(int(row["user_id"]))
+    out = [{**v, "repliers": len(v["repliers"])} for v in by_id.values() if v["text"]]
+    out.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
+    return out
+
+
+def topic_scores(history: Sequence[dict], topics: dict[str, int]) -> list[TopicScore]:
+    by_topic = {int(tid): TopicScore(key, int(tid)) for key, tid in topics.items() if tid}
+    for item in history:
+        try:
+            score = by_topic.get(int(item.get("topic_id")))
+        except (TypeError, ValueError):
+            continue
+        if not score:
+            continue
+        score.posts += 1
+        score.replies += int(item["repliers"])
+        if item["repliers"]:
+            score.replied += 1
+    return list(by_topic.values())
+
+
+def plan_topics(scores: Sequence[TopicScore], count: int, *, explore_share: float,
+                min_posts: int, rng: random.Random | None = None) -> list[TopicScore]:
+    """Pick `count` topics: most slots weighted by reply rate, a share chosen
+    uniformly so new or quiet topics still get tried. Never the same topic
+    twice in a row in the plan; random tiebreaks (no steering defaults)."""
+    rng = rng or random.Random()
+    pool = list(scores)
+    if not pool or count <= 0:
+        return []
+    known = [s for s in pool if s.posts >= min_posts]
+    # Unknown topics are scored at the average so they are neither favoured nor starved.
+    average = (sum(s.rate for s in known) / len(known)) if known else 0.5
+    weights = {s.topic_id: max(s.rate if s.posts >= min_posts else average, 0.05) for s in pool}
+    explore = round(count * max(0.0, min(1.0, explore_share)))
+    plan: list[TopicScore] = []
+    for index in range(count):
+        choices = [s for s in pool if not plan or s.topic_id != plan[-1].topic_id] or pool
+        if index >= count - explore:
+            plan.append(rng.choice(choices))
+        else:
+            plan.append(rng.choices(choices, weights=[weights[s.topic_id] for s in choices])[0])
+    rng.shuffle(plan)
+    return plan
+
+
+def examples(history: Sequence[dict], *, top: int, weak: int, weak_since: str) -> tuple[list[dict], list[dict]]:
+    best = sorted((h for h in history if h["repliers"] >= 2), key=lambda h: h["repliers"], reverse=True)[:top]
+    # A zero-reply question only counts as weak once members had time to answer.
+    cutoff = (date.today() - timedelta(days=2)).isoformat()
+    misses = [h for h in history if h["repliers"] == 0 and weak_since <= (h["date"] or "") <= cutoff][:weak]
+    return best, misses
+
+
+async def recent_rejections(db, limit: int) -> list[dict]:
+    async with db._db.execute(
+        """SELECT original_text, reason, corrected_text, topic_key
+             FROM content_feedback
+            WHERE verdict != 'accepted' AND COALESCE(reason, '') != ''
+            ORDER BY id DESC LIMIT ?""",
+        (int(limit),),
+    ) as cur:
+        return [dict(r) for r in await cur.fetchall()]
+
+
+# -------------------------------------------------------------- generation ---
+
+def build_prompt(*, template: str, community_context: str, rules_block: str, plan: Sequence[TopicScore],
+                 topic_names: dict[int, str], best: Sequence[dict], misses: Sequence[dict],
+                 rejections: Sequence[dict], avoid: Sequence[str], chat_lines: Sequence[str],
+                 count: int, week_label: str) -> str:
+    """Fill the operator-editable template (config/copy/question_bank.yaml)."""
+    def lines(items):
+        return "\n".join(items) if items else "-"
+
+    wanted: dict[str, int] = {}
+    for item in plan:
+        wanted[item.category_key] = wanted.get(item.category_key, 0) + 1
+    topics_block = lines(
+        f"- {key} ({topic_names.get(next(s.topic_id for s in plan if s.category_key == key), key)}): {n}"
+        for key, n in wanted.items()
+    )
+    best_block = lines(f"- [{h['repliers']}] {h['text']}" for h in best)
+    miss_block = lines(f"- {h['text']}" for h in misses)
+    reject_block = lines(
+        f"- {r['original_text'][:220]}  ⟵ {str(r.get('reason') or '').strip()[:200]}"
+        for r in rejections
+    )
+    avoid_block = lines(f"- {t[:200]}" for t in avoid)
+    chat_block = lines(chat_lines)
+    return template.format(
+        community_context=community_context.strip(), rules=rules_block.strip(), topics=topics_block,
+        best=best_block, misses=miss_block, rejections=reject_block, avoid=avoid_block,
+        chat=chat_block, count=count, week=week_label,
+    )
+
+
+def parse_candidates(raw: str | None, allowed_keys: set[str]) -> list[dict]:
+    """Accept {"questions":[{"topic","hook","text"}]}; drop anything malformed."""
+    payload = (raw or "").strip()
+    start, end = payload.find("{"), payload.rfind("}")
+    if start < 0 or end <= start:
+        return []
+    try:
+        parsed = json.loads(payload[start:end + 1])
+    except ValueError:
+        return []
+    out = []
+    for item in (parsed.get("questions") or []) if isinstance(parsed, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        text = " ".join(str(item.get("text") or "").split())
+        key = str(item.get("topic") or "").strip()
+        if not text or key not in allowed_keys or not any(0x0590 <= ord(ch) <= 0x05FF for ch in text):
+            continue
+        out.append({"text": text, "category_key": key, "hook": str(item.get("hook") or "").strip()[:300]})
+    return out
+
+
+def filter_candidates(candidates: Sequence[dict], *, avoid: Sequence[str],
+                      rejection_for: Callable[[str], str | None],
+                      near_duplicate: Callable[[str, list[str]], str | None]) -> tuple[list[dict], list[str]]:
+    """Hard rules and repeats, before the (costlier) semantic review."""
+    kept: list[dict] = []
+    dropped: list[str] = []
+    seen = list(avoid)
+    for candidate in candidates:
+        text = candidate["text"]
+        reason = rejection_for(text)
+        if not reason:
+            twin = near_duplicate(text, seen)
+            reason = f"repeat of: {twin[:60]}" if twin else None
+        if reason:
+            dropped.append(f"{text[:60]} -> {reason}")
+            continue
+        kept.append(candidate)
+        seen.append(text)
+    return kept, dropped
+
+
+def assign_slots(candidates: Sequence[dict], slots: Sequence[tuple[str, str]], plan: Sequence[TopicScore],
+                 backups_per_slot: int) -> list[dict]:
+    """Give each slot one proposed question (matching the planned topic when
+    possible) plus backups; returns rows ready to insert."""
+    remaining = list(candidates)
+    rows: list[dict] = []
+    for index, (slot_date, slot_time) in enumerate(slots):
+        wanted = plan[index].category_key if index < len(plan) else None
+        picked: list[dict] = []
+        for want_match in (True, False):
+            for candidate in list(remaining):
+                if len(picked) > backups_per_slot:
+                    break
+                if want_match and candidate["category_key"] != wanted:
+                    continue
+                picked.append(candidate)
+                remaining.remove(candidate)
+        for rank, candidate in enumerate(picked):
+            rows.append({**candidate, "slot_date": slot_date, "slot_time": slot_time,
+                         "status": "proposed" if rank == 0 else "backup"})
+    return rows
+
+
+def week_slots(cfg: dict, today: date) -> list[tuple[str, str]]:
+    """Dates of the configured slots in the next Sunday-to-Saturday week."""
+    days_to_sunday = (6 - today.weekday()) % 7 or 7
+    sunday = today + timedelta(days=days_to_sunday)
+    out = []
+    for slot in cfg.get("slots") or []:
+        try:
+            day = int(slot["day"]) % 7
+            time_s = str(slot["time"])[:5]
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append(((sunday + timedelta(days=day)).isoformat(), time_s))
+    return sorted(out)
+
+
+async def generate_batch(db, *, generate: Callable[[str], Awaitable[str | None]],
+                         review: Callable[[list[dict]], Awaitable[dict[int, tuple[bool, str]]]],
+                         prompt: str, allowed_keys: set[str], avoid: Sequence[str],
+                         rejection_for: Callable[[str], str | None],
+                         near_duplicate: Callable[[str, list[str]], str | None]) -> tuple[list[dict], list[str]]:
+    """One writer call, hard filters, one batch review. Returns (passed, log)."""
+    raw = await generate(prompt)
+    candidates = parse_candidates(raw, allowed_keys)
+    log = [f"writer returned {len(candidates)} usable candidates"]
+    kept, dropped = filter_candidates(candidates, avoid=avoid, rejection_for=rejection_for,
+                                      near_duplicate=near_duplicate)
+    log += [f"hard: {d}" for d in dropped]
+    if not kept:
+        return [], log
+    batch = [{"id": i, "text": c["text"], "category": c["category_key"], "recent_texts": list(avoid)[:40]}
+             for i, c in enumerate(kept)]
+    verdicts = await review(batch)
+    passed = []
+    for i, candidate in enumerate(kept):
+        ok, reason = verdicts.get(i, (False, "no verdict"))
+        if ok:
+            passed.append({**candidate, "review_note": reason[:300]})
+        else:
+            log.append(f"review: {candidate['text'][:60]} -> {reason[:120]}")
+    return passed, log
+
+
+# ------------------------------------------------------------------- store ---
+
+async def insert_rows(db, batch: str, rows: Sequence[dict], topic_ids: dict[str, int]) -> list[int]:
+    ids = []
+    for row in rows:
+        cur = await db._db.execute(
+            """INSERT INTO question_bank (batch, text, category_key, topic_id, hook, slot_date, slot_time,
+                                          status, review_note, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (batch, row["text"], row.get("category_key"), topic_ids.get(row.get("category_key") or ""),
+             row.get("hook"), row.get("slot_date"), row.get("slot_time"), row["status"],
+             row.get("review_note"), _now()),
+        )
+        ids.append(int(cur.lastrowid))
+    await db._db.commit()
+    return ids
+
+
+async def get(db, row_id: int) -> dict | None:
+    async with db._db.execute("SELECT * FROM question_bank WHERE id = ?", (int(row_id),)) as cur:
+        row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def set_status(db, row_id: int, status: str, **fields) -> None:
+    assert status in STATES
+    fields = {"status": status, "decided_at": _now(), **fields}
+    clause = ", ".join(f"{k} = ?" for k in fields)
+    await db._db.execute(f"UPDATE question_bank SET {clause} WHERE id = ?", (*fields.values(), int(row_id)))
+    await db._db.commit()
+
+
+async def next_backup(db, row: dict) -> dict | None:
+    """Same slot first; otherwise any unused backup from the newest batch."""
+    async with db._db.execute(
+        """SELECT * FROM question_bank WHERE status = 'backup'
+            ORDER BY (slot_date = ? AND slot_time = ?) DESC, (category_key = ?) DESC, id ASC LIMIT 1""",
+        (row.get("slot_date"), row.get("slot_time"), row.get("category_key")),
+    ) as cur:
+        found = await cur.fetchone()
+    return dict(found) if found else None
+
+
+async def rows_for_slots(db, statuses: Sequence[str], date_from: str) -> list[dict]:
+    marks = ",".join("?" for _ in statuses)
+    async with db._db.execute(
+        f"SELECT * FROM question_bank WHERE status IN ({marks}) AND slot_date >= ? ORDER BY slot_date, slot_time, id",
+        (*statuses, date_from),
+    ) as cur:
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def bank_texts(db) -> list[str]:
+    """Every question already in the bank, any state: none of them should be written again."""
+    async with db._db.execute("SELECT text FROM question_bank") as cur:
+        return [str(r["text"]) for r in await cur.fetchall()]
+
+
+async def batch_exists_for(db, slot_dates: Sequence[str]) -> bool:
+    if not slot_dates:
+        return False
+    marks = ",".join("?" for _ in slot_dates)
+    async with db._db.execute(
+        f"SELECT 1 FROM question_bank WHERE slot_date IN ({marks}) AND status IN ('proposed','approved') LIMIT 1",
+        tuple(slot_dates),
+    ) as cur:
+        return await cur.fetchone() is not None
+
+
+async def whatsapp_pick(db) -> dict | None:
+    async with db._db.execute(
+        "SELECT * FROM question_bank WHERE status = 'whatsapp' ORDER BY decided_at ASC, id ASC LIMIT 1",
+    ) as cur:
+        row = await cur.fetchone()
+    return dict(row) if row else None

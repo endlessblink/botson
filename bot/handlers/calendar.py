@@ -788,7 +788,8 @@ def _scheduler_authored_conversation(msg: dict) -> bool:
     """Only explicit operator scheduler entries may send conversation text."""
     source = str(msg.get("created_by") or "").strip()
     # "agent" rows passed the agent publishing guardrails in the dashboard API.
-    return source in {"manual-prompt", "manual-drawer", "dashboard", "weekplan", "recurrence", "ai-fill-flex", "agent"}
+    return source in {"manual-prompt", "manual-drawer", "dashboard", "weekplan", "recurrence", "ai-fill-flex", "agent",
+                      "question-bank"}  # operator approved each one with a tap in the question bank DM
 
 
 async def _dispatch_whatsapp_row(bot, db: Database, msg: dict, target: str) -> None:

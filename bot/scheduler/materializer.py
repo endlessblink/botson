@@ -213,7 +213,9 @@ def _extract_generated_text(raw: str) -> str | None:
     return text if any(0x0590 <= ord(ch) <= 0x05FF for ch in text) else None
 
 
-async def _generate_with_claude(prompt: str, *, allow_paid_fallback: bool = True) -> str | None:
+async def _generate_with_claude(prompt: str, *, allow_paid_fallback: bool = True,
+                                model: str = "haiku", timeout: int | None = None,
+                                context: str = "materializer") -> str | None:
     import asyncio
 
     import time as _time
@@ -230,7 +232,7 @@ async def _generate_with_claude(prompt: str, *, allow_paid_fallback: bool = True
                 for key in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
                             'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'):
                     env.pop(key, None)
-            budget = cli_timeout_seconds("claude", _CLAUDE_CLI_TIMEOUT)
+            budget = timeout or cli_timeout_seconds("claude", _CLAUDE_CLI_TIMEOUT)
             started = _time.monotonic()
             participation_flags = ([] if allow_paid_fallback else [
                 '--tools', '', '--disallowedTools', '*', '--no-session-persistence',
@@ -242,7 +244,7 @@ async def _generate_with_claude(prompt: str, *, allow_paid_fallback: bool = True
                 "-p",
                 prompt,
                 "--model",
-                "haiku",
+                model,
                 *participation_flags,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -253,14 +255,14 @@ async def _generate_with_claude(prompt: str, *, allow_paid_fallback: bool = True
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
-                log_cli_timing("claude", "TIMEOUT", _time.monotonic() - started, "materializer")
+                log_cli_timing("claude", "TIMEOUT", _time.monotonic() - started, context)
                 logger.warning("[materializer] claude CLI timed out; trying API fallback")
             else:
                 log_cli_timing(
                     "claude",
                     "ok" if proc.returncode == 0 else "error",
                     _time.monotonic() - started,
-                    "materializer",
+                    context,
                 )
                 if proc.returncode == 0 and stdout.decode(errors="ignore").strip():
                     return stdout.decode(errors="ignore")

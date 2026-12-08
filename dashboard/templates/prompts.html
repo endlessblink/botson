@@ -56,6 +56,24 @@
 </div>
 
 <div class="bg-[#0a0a0a] border border-[#1f1f1f] rounded-lg mb-6 p-5">
+    <div class="flex items-center justify-between gap-4">
+        <div>
+            <h2 class="text-sm font-medium text-[#fafafa]">{{ qbank_copy.dashboard_title or '[copy missing]' }}</h2>
+            <p class="text-xs text-[#71717a] mt-1">{{ qbank_copy.dashboard_help or '' }}</p>
+        </div>
+        <button type="button" id="qbank-prepare" onclick="prepareQuestionBank()" class="border border-sky-500/30 text-sky-300 h-8 px-3 rounded-md text-xs font-medium cursor-pointer shrink-0">{{ qbank_copy.dashboard_button or '[copy missing]' }}</button>
+    </div>
+</div>
+<script>
+async function prepareQuestionBank() {
+    const button = document.getElementById('qbank-prepare');
+    button.disabled = true;
+    const response = await fetch('/api/question-bank/prepare', {method: 'POST'});
+    button.textContent = response.ok ? {{ (qbank_copy.dashboard_started or '[copy missing]')|tojson }} : {{ (qbank_copy.dashboard_failed or '[copy missing]')|tojson }};
+}
+</script>
+
+<div class="bg-[#0a0a0a] border border-[#1f1f1f] rounded-lg mb-6 p-5">
     <div class="flex items-center justify-between mb-4">
         <div>
             <h2 class="text-sm font-medium text-[#fafafa]">{{ state_review_copy.dashboard_title or 'Weekly state review' }}</h2>

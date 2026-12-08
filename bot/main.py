@@ -14,7 +14,7 @@ from telegram.ext import AIORateLimiter, Application, CommandHandler
 PID_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "bot.pid")
 
 from .database.db import Database
-from .handlers import welcome, goals, levels, antispam, discussions, events, event_requests, trivia, trivia_round, emoji_puzzle, topic_tracker, topic_router, polls, calendar_pop, daily_activity_digest, trivia_interest, event_ideas, reactions, dm_menu, tagall, member_activity, weekly_state_review, community_replies, calendar_request
+from .handlers import welcome, goals, levels, antispam, discussions, events, event_requests, trivia, trivia_round, emoji_puzzle, topic_tracker, topic_router, polls, calendar_pop, daily_activity_digest, trivia_interest, event_ideas, reactions, dm_menu, tagall, member_activity, weekly_state_review, community_replies, calendar_request, question_bank
 from .handlers.calendar import check_and_send_due_messages, cleanup_public_warmup_announcements
 from .scheduler.jobs import setup_jobs
 from .utils.config import BOT_TOKEN, deep_link, get_emoji_puzzles, get_prompts, load_yaml
@@ -303,6 +303,10 @@ async def _reload_config(app):
             logger.info("Restored jobs after failed reload")
         except Exception as e2:
             logger.critical("CRITICAL: Could not restore jobs: %s — bot has no scheduled jobs!", e2)
+    try:
+        question_bank.setup_jobs(app)
+    except Exception as e:
+        logger.error("Question bank jobs not restored after reload: %s", e)
 
     # Re-materialize text-content rows from fresh config.
     db = app.bot_data.get("db")
@@ -314,6 +318,17 @@ async def _reload_config(app):
             logger.info("Reload materialize: purged %d, inserted %d rows", purged, inserted)
         except Exception as e:
             logger.error("Reload materialize failed: %s", e)
+
+
+async def _on_error(update, context) -> None:
+    """Telegram hiccups (Bad Gateway, timeouts) retry on their own: warn, don't alarm."""
+    from telegram.error import NetworkError, TimedOut
+
+    error = context.error
+    if isinstance(error, (NetworkError, TimedOut)):
+        logger.warning("Telegram network hiccup (will retry): %s", error)
+        return
+    logger.error("Unhandled error in handler", exc_info=error)
 
 
 def _acquire_pid_lock():
@@ -397,12 +412,15 @@ def main():
     tagall.register(app)            # Admin announcement with known-member mentions
     member_activity.register(app)   # Activity measurement and reversible cleanup opt-in
     weekly_state_review.register(app)  # Own-ID opt-in/out replies to recorded check-in posts
+    question_bank.register(app)  # Weekly question bank: one-tap approve/swap/edit in the admin DM
     from .handlers import community_participation
     community_participation.register(app)
     from .handlers import arcade
     arcade.register(app)
     reactions.register(app)        # Phase B: track reactions on bot's scheduled messages
     topic_tracker.register(app)  # Forum topic auto-detection (group 99)
+
+    app.add_error_handler(_on_error)
 
     # Setup scheduled jobs (uses built-in JobQueue)
     setup_jobs(app)

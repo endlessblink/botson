@@ -1287,6 +1287,7 @@ async def prompts_page(request: Request, db: Database = Depends(get_db)):
     forum_topics = await db.get_forum_topics()
 
     return templates.TemplateResponse(request, name="prompts.html", context={
+        "qbank_copy": load_copy_block("question_bank", default={}) or {},
         "prompts": prompts,
         "discussions": discussions,
         "settings": settings,
@@ -1751,6 +1752,17 @@ async def whatsapp_summary(request: Request):
     return {"job_id": job_id, "status": "pending"}
 
 
+@app.post("/api/question-bank/prepare")
+async def question_bank_prepare(request: Request):
+    """Dashboard twin of /questions: the bot writes next week's questions and DMs the cards."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    flag = Path(__file__).parent.parent / "data" / "question-bank.prepare"
+    flag.parent.mkdir(parents=True, exist_ok=True)
+    flag.write_text("prepare")
+    return {"ok": True}
+
+
 @app.post("/api/agent/whatsapp/quiet-question")
 async def whatsapp_quiet_question(request: Request, db: Database = Depends(get_db)):
     """Botty calls this after two daytime hours of WhatsApp silence. Botson picks
@@ -1805,12 +1817,26 @@ async def whatsapp_quiet_question(request: Request, db: Database = Depends(get_d
         str(b).strip() for b in (cfg.get("bank") or [])
         if str(b).strip() and not near_duplicate(str(b), wa_history, threshold=0.4)
     ]
+    # Questions the operator sent to Botty with one tap in the weekly question bank come first.
+    from bot.utils import question_bank as qbank
+
+    await qbank.ensure_schema(db)
+    picked_bank = None
+    if qbank.config().get("whatsapp_source", True):
+        picked_bank = await qbank.whatsapp_pick(db)
+        while picked_bank and not dry_run and near_duplicate(picked_bank["text"], wa_history, threshold=0.4):
+            await qbank.set_status(db, picked_bank["id"], "wa_used", review_note="already in WhatsApp")
+            picked_bank = await qbank.whatsapp_pick(db)
     if dry_run:
         return {
+            "operator_picked": picked_bank["text"] if picked_bank else None,
             "candidates": [{"id": c["id"], "repliers": c["repliers"], "text": c["text"]} for c in candidates],
             "bank": bank,
         }
-    if candidates:
+    if picked_bank:
+        await qbank.set_status(db, picked_bank["id"], "wa_used")
+        pick = {"id": None, "repliers": 0, "text": picked_bank["text"]}
+    elif candidates:
         top = candidates[0]["repliers"]
         pick = random.choice([c for c in candidates if c["repliers"] == top])
     elif bank:

@@ -1,0 +1,57 @@
+# Question bank (operator 2026-12-08): Botson writes next week's discussion
+# questions from the operator's feedback and from what members actually replied
+# to, then DMs each one with one-tap buttons. Nothing in the approval path calls
+# a model: swapping takes a ready backup, editing saves the operator's own text.
+#
+# Kept outside settings.yaml because the dashboard rewrites that file live.
+enabled: true
+
+# Weekly run that prepares the coming week (0=Sunday ... 6=Saturday, Israel time).
+prepare_day: 4
+prepare_time: "10:00"
+
+# Slots of the week the questions are posted in (0=Sunday). One question each.
+slots:
+  - {day: 0, time: "18:00"}
+  - {day: 2, time: "18:00"}
+  - {day: 4, time: "18:00"}
+
+# How many candidates one generation asks for, and how many backups per slot
+# are kept ready so "swap" is instant.
+candidates_per_run: 15
+backups_per_slot: 2
+
+# Questions go out only after the operator taps approve. With this on, a
+# question nobody touched by send time goes out as written.
+send_if_untouched: false
+# Evening reminder about questions still waiting, the day before they are due.
+reminder_time: "20:00"
+
+# Learning signal.
+lookback_days: 150          # which sent questions count as history
+top_examples: 8             # best-replied questions shown as "this works"
+weak_examples: 8            # zero-reply questions shown as "this did not land"
+rejection_examples: 20      # newest operator rejections with their reasons
+avoid_weeks: 8              # questions sent in this window are never repeated
+explore_share: 0.2          # share of slots given to topics regardless of score
+min_posts_for_score: 3      # a topic needs this many sent questions before its score counts
+community_lines: 60         # recent member messages shown as fresh hooks
+community_hours: 96
+
+# Model used to write candidates (the reviewer keeps its own setting).
+writer_model: sonnet
+writer_timeout_s: 240
+
+# Who reviews. Empty = the bot's ADMIN_IDS.
+reviewer_ids: []
+
+# Botty (WhatsApp quiet group) takes questions the operator sent there with the
+# WhatsApp button, before older proven Telegram questions.
+whatsapp_source: true
+
+# Where approved questions go: "test" (Sherlocks Den, for the trial) or "main".
+# In "main" each question goes to its topic's channel.
+target_group: test
+
+# With send_if_untouched on: how long before its slot an untouched question is approved.
+untouched_lead_minutes: 30
