@@ -68,21 +68,35 @@ async def _topic_names(db: Database) -> dict[int, str]:
 
 # ------------------------------------------------------------- generation ---
 
+async def _ask(prompt: str, cfg: dict, *, context: str, claude_model: str) -> str | None:
+    """Providers in the configured order (codex works on the VPS today); first non-empty answer wins."""
+    from ..scheduler.materializer import _generate_with_claude
+    from ..utils.codex_cli import run_codex
+
+    budget = int(cfg.get("writer_timeout_s") or 0) or None
+    for provider in cfg.get("providers") or ["codex", "claude"]:
+        if provider == "codex":
+            out = await run_codex(prompt, timeout=budget or 300, context=context)
+        elif provider == "claude":
+            out = await _generate_with_claude(prompt, allow_paid_fallback=False, model=claude_model,
+                                              timeout=budget, context=context)
+        else:
+            continue
+        if out and out.strip():
+            return out
+        logger.warning("question bank: %s gave no answer (%s), trying the next provider", provider, context)
+    return None
+
+
 async def _writer(prompt: str, cfg: dict) -> str | None:
-    from ..scheduler.materializer import _generate_with_claude
-
-    return await _generate_with_claude(
-        prompt, allow_paid_fallback=False, model=str(cfg.get("writer_model") or "sonnet"),
-        timeout=int(cfg.get("writer_timeout_s") or 0) or None, context="question_bank",
-    )
+    return await _ask(prompt, cfg, context="question_bank", claude_model=str(cfg.get("writer_model") or "sonnet"))
 
 
-async def _review(batch: list[dict]) -> dict[int, tuple[bool, str]]:
-    from ..scheduler.materializer import _generate_with_claude
+async def _review(batch: list[dict], cfg: dict) -> dict[int, tuple[bool, str]]:
     from ..utils.conversation_quality import review_conversations
 
     async def generate(prompt: str) -> str:
-        return await _generate_with_claude(prompt, allow_paid_fallback=False, context="question_bank_review") or ""
+        return await _ask(prompt, cfg, context="question_bank_review", claude_model="haiku") or ""
 
     return await review_conversations(batch, generate=generate)
 
@@ -160,7 +174,7 @@ async def _build_rows(db: Database, cfg: dict, slots, week: str, today) -> list[
         avoid=avoid, chat_lines=await _chat_lines(db, cfg), count=count, week_label=week,
     )
     passed, log = await qb.generate_batch(
-        db, generate=lambda p: _writer(p, cfg), review=_review, prompt=prompt, allowed_keys=set(topics),
+        db, generate=lambda p: _writer(p, cfg), review=lambda batch: _review(batch, cfg), prompt=prompt, allowed_keys=set(topics),
         avoid=avoid, rejection_for=lambda t: freshness_rejection(t, scheduled_date=slots[0][0] if slots else None),
         near_duplicate=lambda t, others: near_duplicate(t, others),
     )

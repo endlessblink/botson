@@ -248,3 +248,21 @@ class CopyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProviderOrderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_writer_uses_next_provider_when_first_gives_nothing(self):
+        with mock.patch("bot.utils.codex_cli.run_codex", mock.AsyncMock(return_value=None)) as codex, \
+                mock.patch("bot.scheduler.materializer._generate_with_claude",
+                           mock.AsyncMock(return_value="answer")) as claude:
+            out = await handler._writer("p", {"providers": ["codex", "claude"], "writer_timeout_s": 5})
+        self.assertEqual(out, "answer")
+        codex.assert_awaited_once()
+        claude.assert_awaited_once()
+
+    async def test_writer_stops_at_first_answer(self):
+        with mock.patch("bot.utils.codex_cli.run_codex", mock.AsyncMock(return_value="from codex")), \
+                mock.patch("bot.scheduler.materializer._generate_with_claude", mock.AsyncMock()) as claude:
+            out = await handler._writer("p", {"providers": ["codex", "claude"]})
+        self.assertEqual(out, "from codex")
+        claude.assert_not_awaited()

@@ -38,9 +38,13 @@ min_posts_for_score: 3      # a topic needs this many sent questions before its 
 community_lines: 60         # recent member messages shown as fresh hooks
 community_hours: 96
 
-# Model used to write candidates (the reviewer keeps its own setting).
+# Which AI tools write and check the questions, tried in this order. Codex is the
+# one that answers on the server today (Claude timed out on the first run, 2026-12-08).
+providers: [codex, claude]
+# Claude model, when Claude is used.
 writer_model: sonnet
-writer_timeout_s: 240
+# Seconds each tool gets before the next one is tried.
+writer_timeout_s: 300
 
 # Who reviews. Empty = the bot's ADMIN_IDS.
 reviewer_ids: []
