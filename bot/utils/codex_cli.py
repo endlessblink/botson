@@ -19,7 +19,6 @@ from .cli_home import codex_cli_env, kill_process_tree, log_cli_timing
 from .redaction import redact_sensitive
 
 logger = logging.getLogger(__name__)
-_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def codex_binary() -> str | None:
@@ -36,7 +35,10 @@ async def run_codex(prompt: str, *, timeout: int, context: str) -> str | None:
         return None
     fd, output_path = tempfile.mkstemp(prefix="botson-codex-", suffix=".txt")
     os.close(fd)
-    cmd = [binary, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--cd", str(_REPO_ROOT),
+    # An empty folder, not the repo: Codex loads the repo's AGENTS.md, whose rules for
+    # interactive agents ("no copy without a verified chat feed") made it return nothing.
+    workdir = tempfile.mkdtemp(prefix="botson-codex-cwd-")
+    cmd = [binary, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--cd", workdir,
            "--output-last-message", output_path, "-"]
     model = os.getenv("BOTSON_CODEX_MODEL", "").strip()
     if model:
@@ -66,3 +68,4 @@ async def run_codex(prompt: str, *, timeout: int, context: str) -> str | None:
         return None
     finally:
         Path(output_path).unlink(missing_ok=True)
+        shutil.rmtree(workdir, ignore_errors=True)
