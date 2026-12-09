@@ -1758,26 +1758,36 @@ async def question_bank_page(request: Request, db: Database = Depends(get_db)):
     if not request.session.get("authenticated"):
         request.session["after_login"] = "/questions"
         return RedirectResponse(url="/login", status_code=303)
+    from bot.utils import publishing_view
     from bot.utils import question_bank as qbank
 
     await qbank.ensure_schema(db)
     copy = load_copy_block("question_bank", default={}) or {}
-    names = list(copy.get("day_names") or [])
-    view = await qbank.review_view(db, datetime.now(ZoneInfo("Asia/Jerusalem")).date().isoformat())
-    for slot in view["slots"]:
-        try:
-            slot["day_name"] = names[(date.fromisoformat(slot["date"]).weekday() + 1) % 7]
-        except (ValueError, IndexError):
-            slot["day_name"] = slot["date"]
+    today = datetime.now(ZoneInfo("Asia/Jerusalem")).date()
+    horizon = (today + timedelta(days=21)).isoformat()
+    async with db._db.execute(
+        "SELECT * FROM scheduled_messages WHERE scheduled_date >= ? AND scheduled_date <= ? "
+        "ORDER BY scheduled_date, scheduled_time, id",
+        (today.isoformat(), horizon),
+    ) as cur:
+        messages = [dict(r) for r in await cur.fetchall()]
+    async with db._db.execute(
+        "SELECT * FROM question_bank WHERE status = 'whatsapp' "
+        "OR (status IN ('proposed', 'approved', 'rejected') AND slot_date >= ?)",
+        (today.isoformat(),),
+    ) as cur:
+        bank = [dict(r) for r in await cur.fetchall()]
     topic_names = {}
     try:
         topic_names = {int(r["topic_id"]): str(r.get("verified_name") or r.get("category_key") or "")
                        for r in await db.get_verified_forum_topics()}
     except Exception:
         pass
+    target = str(qbank.config().get("target_group") or "main")
+    view = publishing_view.build(today=today, messages=messages, bank=bank, copy=copy,
+                                 topic_names=topic_names, target=target)
     return templates.TemplateResponse(request, name="questions.html", context={
-        "c": copy, "view": view, "topic_names": topic_names,
-        "target": str(qbank.config().get("target_group") or "main"),
+        "c": copy, "view": view, "target": target,
     })
 
 

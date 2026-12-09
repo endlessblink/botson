@@ -10,169 +10,191 @@
   <link rel="manifest" href="/questions/manifest.webmanifest">
   {% include "_tailwind_cdn.html" %}
   <style>
-    :root { --bg:#0a0a0a; --card:#141416; --line:#26262b; --muted:#a1a1aa; }
+    :root { --bg:#0a0a0a; --panel:#141416; --line:#26262b; --muted:#a1a1aa; }
     body { background:var(--bg); color:#fafafa; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-tap-highlight-color: transparent; }
     textarea { field-sizing: content; min-height: 4.5rem; }
-    button { transition: opacity .15s ease-out, background-color .15s ease-out, transform .1s ease-out; }
-    button:active:not(:disabled) { transform: scale(.98); }
+    button { transition: background-color .15s ease-out, opacity .15s ease-out; }
     button:disabled { opacity: .45; }
-    button:focus-visible, textarea:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
-    .card { background:var(--card); border:1px solid var(--line); border-radius: 14px; }
-    .ghost { border:1px solid #3f3f46; border-radius: 10px; }
-    .ghost:hover { background:#1c1c20; }
-    [role=tab][aria-selected=true] { background:#fafafa; color:#0a0a0a; }
-    .pill { font-size: 13px; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+    button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid #38bdf8; outline-offset: -2px; }
+    .group { background:var(--panel); border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+    .group > * + * { border-top:1px solid var(--line); }
+    .row { display:flex; gap:12px; width:100%; text-align:right; padding:14px 16px; }
+    button.row:hover, button.row:active { background:#1b1b1f; }
+    .dot { width:9px; height:9px; border-radius:999px; flex:none; margin-top:8px; }
+    .tone-wait .dot { background:#fbbf24; } .tone-wait .state { color:#fcd34d; }
+    .tone-set .dot { background:#38bdf8; } .tone-set .state { color:#7dd3fc; }
+    .tone-botti .dot { background:#fb7185; } .tone-botti .state { color:#fda4af; }
+    .tone-done .dot { background:#34d399; } .tone-done .state { color:#6ee7b7; }
+    .tone-off .dot { background:#71717a; } .tone-off .state { color:#a1a1aa; } .tone-off .txt { text-decoration: line-through; color:#a1a1aa; }
+    .tone-bad .dot { background:#f87171; } .tone-bad .state { color:#fca5a5; }
+    dialog { background:transparent; padding:0; margin:0; max-width:none; width:100%; max-height:none; height:100%; }
+    dialog::backdrop { background: rgba(0,0,0,.62); }
+    dialog[open] .sheet { animation: rise .26s cubic-bezier(.16,1,.3,1); }
+    @keyframes rise { from { transform: translateY(24px); opacity:.6; } to { transform:none; opacity:1; } }
+    @media (prefers-reduced-motion: reduce) { dialog[open] .sheet { animation:none; } }
+    .sheet { position:absolute; inset-inline:0; bottom:0; max-width:36rem; margin-inline:auto; max-height:88vh; overflow:auto; background:#17171a; border-top:1px solid #2e2e33; border-radius:22px 22px 0 0; padding:12px 16px calc(18px + env(safe-area-inset-bottom)); color:#fafafa; box-shadow: 0 -12px 40px rgba(0,0,0,.45); }
     [hidden] { display:none !important; }
   </style>
 </head>
 <body class="min-h-screen">
 <header class="sticky top-0 z-10 bg-[#0a0a0a]/95 backdrop-blur border-b border-[#1f1f23]">
-  <div class="max-w-xl mx-auto px-4 pt-4 pb-3">
-    <div class="flex items-center justify-between gap-3">
-      <h1 class="text-2xl font-semibold">{{ c.page_title or '[copy missing]' }}</h1>
-      {% if target != 'main' %}<span class="pill bg-amber-400/15 text-amber-300">{{ c.page_target_short or '' }}</span>{% endif %}
-    </div>
-    <div class="grid grid-cols-3 gap-1 mt-3 p-1 rounded-xl bg-[#18181b]" role="tablist">
-      <button type="button" role="tab" id="tab-botson" aria-controls="panel-botson" class="h-10 rounded-lg text-[15px] font-medium" onclick="showTab('botson')">
-        {{ c.page_tab_botson or '[copy missing]' }}{% if view.waiting %} · {{ view.waiting }}{% endif %}</button>
-      <button type="button" role="tab" id="tab-pool" aria-controls="panel-pool" class="h-10 rounded-lg text-[15px] font-medium" onclick="showTab('pool')">
-        {{ c.page_tab_pool or '[copy missing]' }} · {{ view.pool|length }}</button>
-      <button type="button" role="tab" id="tab-botti" aria-controls="panel-botti" class="h-10 rounded-lg text-[15px] font-medium" onclick="showTab('botti')">
-        {{ c.page_tab_botti or '[copy missing]' }}{% if view.botti %} · {{ view.botti|length }}{% endif %}</button>
-    </div>
+  <div class="max-w-xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
+    <h1 class="text-2xl font-semibold">{{ c.page_title or '[copy missing]' }}</h1>
+    {% if target != 'main' %}<span class="text-[13px] px-2.5 py-0.5 rounded-full bg-amber-400/15 text-amber-300">{{ c.page_where_test or '' }}</span>{% endif %}
   </div>
 </header>
 
-<main class="max-w-xl mx-auto px-4 pt-4 pb-24">
+{% macro item_row(i, show_time) %}
+  {% set tappable = i.actions or i.editable or i.move %}
+  {% if tappable %}<button type="button" class="row tone-{{ i.tone }}" onclick="openItem('{{ i.ref }}')">{% else %}<div class="row tone-{{ i.tone }}">{% endif %}
+    {% if show_time %}<span class="text-[15px] font-semibold tabular-nums w-11 flex-none pt-0.5">{{ i.time }}</span>{% endif %}
+    <span class="dot" aria-hidden="true"></span>
+    <span class="flex-1 min-w-0">
+      <span class="block text-[13px] text-[var(--muted)]">{{ i.kind }}{% if i.where %} · {{ i.where }}{% endif %}</span>
+      <span class="txt block text-[16px] leading-relaxed mt-0.5 line-clamp-3">{{ i.text }}</span>
+      <span class="state block text-[14px] font-medium mt-1.5">{{ i.state }}{% if not show_time and i.when %} <span class="font-normal text-[#d4d4d8]">· {{ i.when }}</span>{% endif %}</span>
+    </span>
+    {% if tappable %}<span class="flex-none self-center text-2xl leading-none text-[#52525b]" aria-hidden="true">‹</span>{% endif %}
+  {% if tappable %}</button>{% else %}</div>{% endif %}
+{% endmacro %}
 
-  <!-- Botson: the group's questions, day by day -->
-  <section id="panel-botson" role="tabpanel" aria-labelledby="tab-botson" class="space-y-3">
-    <p class="text-[15px] text-[var(--muted)]">{{ c.page_help or '' }}</p>
-    {% if not view.slots %}
-    <div class="card p-5">
-      <p class="text-base text-[#d4d4d8]">{{ c.page_empty or '' }}</p>
-      <button type="button" class="mt-4 w-full h-12 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-base font-medium" onclick="prepare(this,'prepare')">{{ c.page_prepare or '[copy missing]' }}</button>
-    </div>
+<main class="max-w-xl mx-auto px-4 pt-6 pb-24">
+  <section aria-labelledby="waiting-title">
+    <h2 id="waiting-title" class="text-[19px] font-semibold">{{ c.page_waiting_title or '' }}{% if view.waiting %} <span class="text-amber-300">· {{ view.waiting|length }}</span>{% endif %}</h2>
+    {% if view.waiting %}
+    <p class="text-[14px] text-[var(--muted)] mt-1">{{ c.page_tap_hint or '' }}</p>
+    <div class="group mt-3">{% for i in view.waiting %}{{ item_row(i, false) }}{% endfor %}</div>
+    {% else %}
+    <p class="text-[15px] text-[var(--muted)] mt-2">{{ c.page_waiting_empty or '' }}</p>
     {% endif %}
-    {% for slot in view.slots %}
-    {% set row = slot.current %}
-    {% set when = slot.day_name ~ ' ' ~ slot.date[8:10] ~ '.' ~ slot.date[5:7] %}
-    <article class="card {% if row.status == 'proposed' %}p-4{% else %}px-4 py-3{% endif %} {% if row.status == 'rejected' %}opacity-60{% endif %}" data-id="{{ row.id }}">
-      <div class="flex items-center justify-between gap-3">
-        <h2 class="text-[15px] font-semibold">{{ when }} <span class="font-normal text-[var(--muted)]">· {{ slot.time }}</span></h2>
-        {% if row.status == 'proposed' %}<span class="pill bg-sky-400/15 text-sky-300">{{ c.page_state_waiting or '' }}</span>
-        {% elif row.status == 'approved' %}<span class="pill bg-emerald-400/15 text-emerald-300">{{ c.page_state_approved or '' }}</span>
-        {% else %}<span class="pill bg-zinc-500/20 text-zinc-300">{{ c.page_state_skipped or '' }}</span>{% endif %}
-      </div>
-      <p class="text-[13px] text-[var(--muted)] mt-0.5 truncate">{{ topic_names.get(row.topic_id, row.category_key) }}</p>
-      {% if row.status == 'proposed' %}
-      <textarea class="mt-3 w-full bg-[#0f0f11] border border-[#3f3f46] rounded-xl p-3 text-[17px] leading-relaxed resize-none" aria-label="{{ when }}" data-original="{{ row.text }}">{{ row.text }}</textarea>
-      {% if row.hook %}<p class="text-[13px] text-[var(--muted)] mt-1.5">💡 {{ row.hook }}</p>{% endif %}
-      <button type="button" class="mt-3 w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-base font-medium" onclick="act(this,'approve')">{{ c.page_approve or '[copy missing]' }}</button>
-      <div class="grid grid-cols-3 gap-2 mt-2">
-        <button type="button" class="ghost h-11 text-sm" onclick="act(this,'swap')">{{ c.page_swap or '[copy missing]' }}</button>
-        <button type="button" class="ghost h-11 text-sm" onclick="act(this,'whatsapp')">{{ c.page_whatsapp or '[copy missing]' }}</button>
-        <button type="button" class="ghost h-11 text-sm" onclick="act(this,'skip')">{{ c.page_skip or '[copy missing]' }}</button>
-      </div>
-      <p class="text-[13px] text-[var(--muted)] mt-2">{% if slot.backups %}{{ (c.page_backups or '{count}').format(count=slot.backups) }}{% else %}{{ c.page_no_backups or '' }}{% endif %}</p>
-      {% else %}
-      <div class="flex items-end justify-between gap-3 mt-2">
-        <p class="text-[15px] leading-relaxed text-[#d4d4d8] line-clamp-2">{{ row.text }}</p>
-        <button type="button" class="ghost shrink-0 h-9 px-3 text-sm" onclick="act(this,'undo')">{{ c.page_undo or '[copy missing]' }}</button>
-      </div>
-      {% endif %}
-    </article>
-    {% endfor %}
   </section>
 
-  <!-- Pool: ready questions; Botson is the main use, Botti is an option -->
-  <section id="panel-pool" role="tabpanel" aria-labelledby="tab-pool" class="space-y-3" hidden>
-    <p class="text-[15px] text-[var(--muted)]">{{ c.page_pool_help or '' }}</p>
-    {% for row in view.pool %}
-    <article class="card p-4" data-id="{{ row.id }}">
-      <p class="text-[13px] text-[var(--muted)]">{{ topic_names.get(row.topic_id, row.category_key) }}</p>
-      <p class="text-[17px] leading-relaxed mt-1">{{ row.text }}</p>
-      <div class="grid grid-cols-[2fr_1fr] gap-2 mt-3">
-        <button type="button" class="h-11 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-[15px] font-medium" onclick="act(this,'botson')">{{ c.page_add_botson or '[copy missing]' }}</button>
-        <button type="button" class="ghost h-11 text-sm" onclick="act(this,'whatsapp')">{{ c.page_whatsapp or '[copy missing]' }}</button>
-      </div>
-    </article>
+  {% if view.botti %}
+  <section class="mt-10" aria-labelledby="botti-title">
+    <h2 id="botti-title" class="text-[19px] font-semibold">{{ c.page_botti_title or '' }} <span class="text-rose-300">· {{ view.botti|length }}</span></h2>
+    <div class="group mt-3">{% for i in view.botti %}{{ item_row(i, false) }}{% endfor %}</div>
+  </section>
+  {% endif %}
+
+  <section class="mt-10" aria-labelledby="timeline-title">
+    <h2 id="timeline-title" class="text-[19px] font-semibold">{{ c.page_timeline_title or '' }}</h2>
+    {% for day in view.timeline %}
+    <h3 class="mt-6 mb-2 text-[15px] font-semibold text-[#d4d4d8]">{{ day.label }}</h3>
+    <div class="group">{% for i in day['items'] %}{{ item_row(i, true) }}{% endfor %}</div>
     {% else %}
-    <div class="card p-5 text-[15px] text-[#d4d4d8]">{{ c.page_pool_empty or '' }}</div>
-    {% endfor %}
-    <button type="button" class="ghost w-full h-12 text-[15px]" onclick="prepare(this,'refill')">{{ c.page_more or '[copy missing]' }}</button>
-  </section>
-
-  <!-- Botti: waiting for a quiet moment in WhatsApp, not posted yet -->
-  <section id="panel-botti" role="tabpanel" aria-labelledby="tab-botti" class="space-y-3" hidden>
-    <p class="text-[15px] text-[var(--muted)]">{{ c.page_botti_help or '' }}</p>
-    {% for row in view.botti %}
-    <article class="card px-4 py-3" data-id="{{ row.id }}">
-      <p class="text-[15px] leading-relaxed">{{ row.text }}</p>
-      <div class="flex justify-end mt-2">
-        <button type="button" class="ghost h-9 px-3 text-sm" onclick="act(this,'undo')">{{ c.page_back_to_pool or '[copy missing]' }}</button>
-      </div>
-    </article>
-    {% else %}
-    <div class="card p-5 text-[15px] text-[#d4d4d8]">{{ c.page_botti_empty or '' }}</div>
+    <p class="mt-2 text-[15px] text-[var(--muted)]">{{ c.page_timeline_empty or '' }}</p>
     {% endfor %}
   </section>
 
-  <div id="push" class="mt-10 pt-5 border-t border-[#1f1f23]" hidden>
-    <button type="button" id="push-on" class="ghost w-full h-11 text-[15px]" onclick="pushOn(this)" hidden>{{ c.page_push_on or '[copy missing]' }}</button>
+  <div id="push" class="mt-12 pt-5 border-t border-[#1f1f23]" hidden>
+    <button type="button" id="push-on" class="w-full h-11 rounded-xl border border-[#3f3f46] text-[15px] hover:bg-[#1b1b1f]" onclick="pushOn(this)" hidden>{{ c.page_push_on or '[copy missing]' }}</button>
     <div id="push-ready" class="flex items-center justify-between gap-3" hidden>
       <span class="text-sm text-emerald-400">{{ c.page_push_ready or '[copy missing]' }}</span>
-      <button type="button" class="ghost h-9 px-3 text-sm" onclick="pushTest(this)">{{ c.page_push_test or '[copy missing]' }}</button>
+      <button type="button" class="h-9 px-3 rounded-lg border border-[#3f3f46] text-sm hover:bg-[#1b1b1f]" onclick="pushTest(this)">{{ c.page_push_test or '[copy missing]' }}</button>
     </div>
     <p id="push-install" class="text-sm text-[var(--muted)]" hidden>{{ c.page_push_install or '' }}</p>
   </div>
 </main>
+
+<dialog id="sheet" aria-labelledby="sheet-state" onclick="if (event.target === this) this.close()">
+  <div class="sheet">
+    <div class="mx-auto mb-4 h-1 w-10 rounded-full bg-[#3f3f46]" aria-hidden="true"></div>
+    <p id="sheet-kind" class="text-[13px] text-[var(--muted)]"></p>
+    <p id="sheet-state" class="text-[19px] font-semibold mt-1"></p>
+    <p id="sheet-plan" class="text-[14px] text-[var(--muted)] mt-0.5"></p>
+    <p id="sheet-text" class="text-[17px] leading-relaxed mt-4"></p>
+    <label id="sheet-edit-wrap" class="block mt-4">
+      <span class="text-[13px] text-[var(--muted)]">{{ c.page_text_label or '' }}</span>
+      <textarea id="sheet-edit" class="mt-1 w-full bg-[#0f0f11] border border-[#3f3f46] rounded-xl p-3 text-[17px] leading-relaxed resize-none"></textarea>
+    </label>
+    <p id="sheet-hook" class="text-[13px] text-[var(--muted)] mt-1.5"></p>
+    <div id="sheet-move" class="mt-4">
+      <span class="text-[13px] text-[var(--muted)]">{{ c.page_move_label or '' }}</span>
+      <div class="grid grid-cols-[3fr_2fr] gap-2 mt-1">
+        <input id="sheet-date" type="date" aria-label="{{ c.page_move_label or '' }}" class="h-11 bg-[#0f0f11] border border-[#3f3f46] rounded-xl px-3 text-[15px]">
+        <input id="sheet-time" type="time" aria-label="{{ c.page_move_label or '' }}" class="h-11 bg-[#0f0f11] border border-[#3f3f46] rounded-xl px-3 text-[15px]">
+      </div>
+    </div>
+    <p id="sheet-error" class="text-[14px] text-red-300 mt-3" role="alert"></p>
+    <div id="sheet-actions" class="mt-4 space-y-2"></div>
+    <button type="button" class="mt-2 w-full h-11 rounded-xl text-[15px] text-[var(--muted)] hover:bg-[#1f1f23]" onclick="document.getElementById('sheet').close()">{{ c.page_close or '[copy missing]' }}</button>
+  </div>
+</dialog>
+
 <script>
-const ERROR_TEXT = {{ (c.page_error or '[copy missing]')|tojson }};
-const STARTED_TEXT = {{ (c.page_prepare_started or '[copy missing]')|tojson }};
-const NO_FREE_DAY = {{ (c.page_no_free_day or c.page_error or '[copy missing]')|tojson }};
-const PUSH_BLOCKED = {{ (c.page_push_blocked or '[copy missing]')|tojson }};
-const PUSH_SENT = {{ (c.page_push_sent or '[copy missing]')|tojson }};
-const TABS = ['botson', 'pool', 'botti'];
+const ITEMS = {{ view['items']|tojson }};
+const COPY = {{ {'save': c.page_do_save_text, 'move': c.page_do_move, 'error': c.page_error, 'no_free_day': c.page_no_free_day, 'blocked': c.page_push_blocked, 'sent': c.page_push_sent}|tojson }};
+const DANGER = new Set(['cancel', 'skip_slot', 'cancel_botti']);
+let current = null;
 
-function showTab(name) {
-  if (!TABS.includes(name)) name = 'botson';
-  TABS.forEach(t => {
-    document.getElementById('panel-' + t).hidden = t !== name;
-    document.getElementById('tab-' + t).setAttribute('aria-selected', String(t === name));
-  });
-  history.replaceState(null, '', '#' + name);
-}
-showTab(location.hash.slice(1));
+function el(id) { return document.getElementById(id); }
+function show(id, on) { el(id).hidden = !on; }
+function isBank(item) { return item.ref.startsWith('b') || item.actions.some(a => a.endpoint === 'bank'); }
 
-async function act(button, action) {
-  const card = button.closest('[data-id]');
-  const box = card.querySelector('textarea');
-  let body = {id: Number(card.dataset.id), action};
-  if (action === 'approve' && box && box.value.trim() !== box.dataset.original.trim()) {
-    body = {id: body.id, action: 'edit', text: box.value};
+function openItem(ref) {
+  const item = ITEMS[ref];
+  if (!item) return;
+  current = item;
+  el('sheet-kind').textContent = [item.kind, item.where].filter(Boolean).join(' · ');
+  el('sheet-state').textContent = item.state;
+  el('sheet-plan').textContent = item.plan || '';
+  show('sheet-plan', !!item.plan);
+  el('sheet-text').textContent = item.text;
+  show('sheet-text', !item.editable);
+  el('sheet-edit').value = item.text;
+  show('sheet-edit-wrap', !!item.editable);
+  el('sheet-hook').textContent = item.hook ? '💡 ' + item.hook : '';
+  show('sheet-hook', !!item.hook);
+  el('sheet-date').value = item.date || '';
+  el('sheet-time').value = item.time || '';
+  show('sheet-move', !!item.move);
+  el('sheet-error').textContent = '';
+  const actions = [...item.actions];
+  if (item.editable && !isBank(item)) actions.unshift({key: 'save_text', label: COPY.save, endpoint: 'calendar', action: 'save_text', primary: true});
+  if (item.move) actions.splice(item.editable ? 1 : 0, 0, {key: 'move', label: COPY.move, endpoint: 'calendar', action: 'move', primary: !item.editable});
+  const box = el('sheet-actions');
+  box.replaceChildren();
+  for (const a of actions) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = a.label;
+    b.className = 'w-full min-h-12 px-4 py-2 rounded-xl text-[16px] font-medium ' + (a.primary
+      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+      : DANGER.has(a.key) ? 'border border-red-400/40 text-red-300 hover:bg-red-500/10'
+      : 'border border-[#3f3f46] hover:bg-[#1f1f23]');
+    b.onclick = () => run(a);
+    box.append(b);
   }
-  const buttons = card.querySelectorAll('button');
-  buttons.forEach(b => b.disabled = true);
-  card.setAttribute('aria-busy', 'true');
-  let detail = '';
-  try {
-    const response = await fetch('/api/question-bank/action', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
-    });
-    if (response.ok) { location.reload(); return; }
-    detail = ((await response.json().catch(() => ({}))).detail) || '';
-  } catch (_) {}
-  buttons.forEach(b => b.disabled = false);
-  card.removeAttribute('aria-busy');
-  alert(detail === 'no_free_day' ? NO_FREE_DAY : ERROR_TEXT);
+  el('sheet').showModal();
 }
 
-async function prepare(button, kind) {
-  button.disabled = true;
-  const response = await fetch('/api/question-bank/prepare?kind=' + kind, {method: 'POST'});
-  button.textContent = response.ok ? STARTED_TEXT : ERROR_TEXT;
-  if (response.ok) setTimeout(() => location.reload(), 100000);
+async function run(a) {
+  const buttons = el('sheet-actions').querySelectorAll('button');
+  buttons.forEach(b => b.disabled = true);
+  el('sheet-error').textContent = '';
+  const text = el('sheet-edit').value;
+  try {
+    let response;
+    if (a.endpoint === 'bank') {
+      const body = {id: current.id, action: a.action};
+      if (a.action === 'approve' && current.editable && text.trim() !== current.text.trim()) { body.action = 'edit'; body.text = text; }
+      response = await fetch('/api/question-bank/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    } else if (a.action === 'cancel') {
+      response = await fetch('/api/calendar/' + current.id, {method: 'DELETE'});
+    } else {
+      const body = a.action === 'save_text' ? {text}
+        : a.action === 'move' ? {scheduled_date: el('sheet-date').value, scheduled_time: el('sheet-time').value}
+        : {status: 'scheduled'};
+      response = await fetch('/api/calendar/' + current.id, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    }
+    if (response.ok) { location.reload(); return; }
+    const detail = (await response.json().catch(() => ({}))).detail;
+    el('sheet-error').textContent = detail === 'no_free_day' ? COPY.no_free_day
+      : (typeof detail === 'string' && /[֐-׿]/.test(detail)) ? detail : COPY.error;
+  } catch (_) {
+    el('sheet-error').textContent = COPY.error;
+  }
+  buttons.forEach(b => b.disabled = false);
 }
 
 function urlKey(base64) {
@@ -182,37 +204,32 @@ function urlKey(base64) {
 }
 
 async function pushState() {
-  document.getElementById('push').hidden = false;
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    document.getElementById('push-install').hidden = false;
-    return;
-  }
+  el('push').hidden = false;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) { el('push-install').hidden = false; return; }
   const reg = await navigator.serviceWorker.register('/questions-sw.js', {scope: '/'});
   const sub = await reg.pushManager.getSubscription();
-  document.getElementById('push-on').hidden = !!sub;
-  document.getElementById('push-ready').hidden = !sub;
+  el('push-on').hidden = !!sub;
+  el('push-ready').hidden = !sub;
 }
 
 async function pushOn(button) {
   button.disabled = true;
   try {
-    if (await Notification.requestPermission() !== 'granted') { alert(PUSH_BLOCKED); button.disabled = false; return; }
+    if (await Notification.requestPermission() !== 'granted') { alert(COPY.blocked); button.disabled = false; return; }
     const reg = await navigator.serviceWorker.ready;
     const {key} = await (await fetch('/api/push/key')).json();
     const sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: urlKey(key)});
-    const response = await fetch('/api/push/subscribe', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(sub.toJSON()),
-    });
+    const response = await fetch('/api/push/subscribe', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(sub.toJSON())});
     if (!response.ok) throw new Error('subscribe');
     await pushState();
-  } catch (_) { alert(ERROR_TEXT); button.disabled = false; }
+  } catch (_) { alert(COPY.error); button.disabled = false; }
 }
 
 async function pushTest(button) {
   button.disabled = true;
   const response = await fetch('/api/push/test', {method: 'POST'});
   const data = response.ok ? await response.json() : {};
-  button.textContent = data.ok ? PUSH_SENT : ERROR_TEXT;
+  button.textContent = data.ok ? COPY.sent : COPY.error;
 }
 
 pushState().catch(() => {});

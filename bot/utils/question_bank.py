@@ -482,6 +482,12 @@ async def act(db, row_id: int, action: str, cfg: dict, *, text: str | None = Non
         if row["status"] in {"approved", "rejected"} and row.get("slot_date"):
             await set_status(db, row_id, "proposed", scheduled_msg_id=None)
         return {"ok": True, "row": await get(db, row_id)}
+    if action == "skip" and row["status"] == "approved":
+        # Cancel an approved question: its scheduled post is cancelled too.
+        if row.get("scheduled_msg_id"):
+            await db.update_scheduled_message(int(row["scheduled_msg_id"]), status="cancelled")
+        await set_status(db, row_id, "rejected", review_note="cancelled by operator")
+        return {"ok": True, "row": await get(db, row_id)}
     if row["status"] != "proposed":
         return {"ok": False, "error": "not_open", "row": row}
     if action == "approve":

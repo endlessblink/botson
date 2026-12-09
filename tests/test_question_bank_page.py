@@ -116,7 +116,7 @@ class QuestionBankPageTests(unittest.TestCase):
         self.assertEqual(row["slot_date"], (date.today() + timedelta(days=1)).isoformat())
         self.assertNotEqual(row["slot_date"], taken)
         self.assertEqual(row["slot_time"], "18:00")
-        self.assertIn("panel-pool", client.get("/questions").text)
+        self.assertIn("openItem('b" + str(spare) + "')", client.get("/questions").text)
         client.__exit__(None, None, None)
 
     def test_no_free_day_is_reported(self):
