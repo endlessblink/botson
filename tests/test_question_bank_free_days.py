@@ -127,6 +127,26 @@ class FreeDayTests(unittest.TestCase):
         self.assertEqual(days, [d(1), d(3)])
         self.assertEqual(left, 0)
 
+    def test_a_skipped_day_can_get_a_new_question(self):
+        async def skip():
+            db = await self._db()
+            try:
+                await db._db.execute(f"UPDATE question_bank SET status = 'rejected' WHERE slot_date = '{d(2)}'")
+                await db._db.commit()
+                auto = [x for x, _ in await qb.free_days(db, CFG, TODAY, 4)]
+                manual = [x for x, _ in await qb.free_days(db, CFG, TODAY, 4, include_skipped=True)]
+                return auto, manual
+            finally:
+                await db.close()
+        auto, manual = asyncio.run(skip())
+        self.assertNotIn(d(2), auto)  # the automatic fill respects the skip
+        self.assertIn(d(2), manual)
+        client = self._client()
+        self.assertIn(f"openItem('d{d(2)}')", client.get("/questions").text)
+        r = client.post("/api/question-bank/day", json={"date": d(2), "action": "own", "text": "שאלה חדשה?", "topic": "movies"})
+        self.assertEqual(r.status_code, 200, r.text)
+        client.__exit__(None, None, None)
+
 
 if __name__ == "__main__":
     unittest.main()

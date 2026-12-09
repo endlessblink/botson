@@ -212,3 +212,10 @@ page_legend_empty: "יום פנוי"
 page_botti_line: "אצל בוטי: {n} בתור"
 page_botti_show: "לראות"
 page_day_empty: "אין כלום ביום הזה."
+
+# "Write N new questions" stepper (operator 2026-12-09: "a ticker I can raise")
+page_more_label: "שאלות חדשות"
+page_more_go: "לכתוב {n} חדשות"
+page_more_less: "פחות"
+page_more_more: "יותר"
+page_more_started: "כותב {n} שאלות. בעוד כמה דקות הן יופיעו כאן לאישור."

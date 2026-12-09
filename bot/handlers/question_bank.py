@@ -148,7 +148,7 @@ async def prepare_week(bot, db: Database, *, force: bool = False) -> int:
         return len(proposed)
 
 
-async def _build_rows(db: Database, cfg: dict, slots, week: str, today) -> list[dict]:
+async def _build_rows(db: Database, cfg: dict, slots, week: str, today, *, count: int | None = None) -> list[dict]:
     from ..utils.freshness import freshness_rejection, near_duplicate
     from ..utils.operator_anchors import render_anchor_block, render_learned_rules_block
     from ..utils.quality_rules import load_quality_rules_short
@@ -158,7 +158,7 @@ async def _build_rows(db: Database, cfg: dict, slots, week: str, today) -> list[
     since = (today - timedelta(days=int(cfg.get("lookback_days") or 0))).isoformat()
     history = await qb.sent_question_history(db, since=since, exclude_user_ids=ADMIN_IDS)
     scores = [s for s in qb.topic_scores(history, topics)]
-    count = int(cfg.get("candidates_per_run") or 0)
+    count = int(count or cfg.get("candidates_per_run") or 0)
     plan = qb.plan_topics(scores, max(count, len(slots)), explore_share=float(cfg.get("explore_share") or 0),
                           min_posts=int(cfg.get("min_posts_for_score") or 0))
     avoid_since = (today - timedelta(weeks=int(cfg.get("avoid_weeks") or 0))).isoformat()
@@ -373,7 +373,7 @@ async def on_edit_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 _refilling = False
 
 
-async def _refill(bot, db: Database) -> None:
+async def _refill(bot, db: Database, count: int | None = None) -> None:
     """Few ready questions left: write a fresh batch of spares (background, may take minutes)."""
     global _refilling
     if _refilling:
@@ -384,7 +384,7 @@ async def _refill(bot, db: Database) -> None:
         today = datetime.now(_TZ).date()
         slots = qb.week_slots(cfg, today)
         week = _c("week_label", start=slots[0][0], end=slots[-1][0]) if slots else ""
-        rows = await _build_rows(db, cfg, [], week, today)
+        rows = await _build_rows(db, cfg, [], week, today, count=count)
         await _send_spares(bot, _reviewers(cfg), rows)
         await _autofill(db, cfg)
     except Exception:  # noqa: BLE001
@@ -425,8 +425,12 @@ async def flag_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         with open(_PREPARE_FLAG, encoding="utf-8") as handle:
             kind = handle.read().strip()
         os.unlink(_PREPARE_FLAG)
-        if kind == "refill":
-            await _refill(context.bot, context.bot_data["db"])
+        if kind.startswith("refill"):
+            # "refill" or "refill:N" (the operator asked for N new questions on the page)
+            raw = kind.partition(":")[2]
+            cap = int(qb.config().get("max_requested") or 0)
+            count = min(int(raw), cap) if raw.isdigit() and cap else None
+            await _refill(context.bot, context.bot_data["db"], count)
         else:
             await prepare_week(context.bot, context.bot_data["db"], force=True)
 

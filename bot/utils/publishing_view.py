@@ -184,9 +184,11 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
         tone = next((t for t in ("wait", "empty", "bad", "set", "botti", "done") if t in tones), "off")
         try:
             day = date.fromisoformat(iso)
-            letters = list(copy.get("day_letters") or [])
-            letter = letters[(day.weekday() + 1) % 7] if len(letters) == 7 else ""
-            num = str(day.day)
+            names = list(copy.get("day_names") or [])
+            letter = (_t(copy, "page_today") if day == today else _t(copy, "page_tomorrow")
+                      if day == today + timedelta(days=1) else
+                      names[(day.weekday() + 1) % 7] if len(names) == 7 else "")
+            num = f"{day.day}.{day.month}"
         except ValueError:
             letter, num = "", iso
         timeline.append({"date": iso, "label": _day(copy, iso, today), "items": items,

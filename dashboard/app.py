@@ -1785,13 +1785,14 @@ async def question_bank_page(request: Request, db: Database = Depends(get_db)):
         pass
     cfg = qbank.config()
     target = str(cfg.get("target_group") or "main")
-    free = await qbank.free_days(db, cfg, today, int(cfg.get("fill_ahead_days") or 7))
+    free = await qbank.free_days(db, cfg, today, int(cfg.get("fill_ahead_days") or 7), include_skipped=True)
     view = publishing_view.build(today=today, messages=messages, bank=bank, copy=copy,
                                  topic_names=topic_names, target=target, free=free)
     own_topics = [{"key": key, "name": topic_names.get(tid) or key}
                   for key, tid in _question_bank_topics().items()]
     return templates.TemplateResponse(request, name="questions.html", context={
         "c": copy, "view": view, "target": target, "own_topics": own_topics,
+        "more_default": int(cfg.get("requested_default") or 5), "more_max": int(cfg.get("max_requested") or 15),
     })
 
 
@@ -1945,7 +1946,12 @@ async def question_bank_prepare(request: Request):
     flag = Path(__file__).parent.parent / "data" / "question-bank.prepare"
     flag.parent.mkdir(parents=True, exist_ok=True)
     # refill = more ready questions for the pool only; anything else = next week's slots.
-    flag.write_text("refill" if request.query_params.get("kind") == "refill" else "prepare")
+    kind = request.query_params.get("kind")
+    count = request.query_params.get("count") or ""
+    if kind == "refill" and count.isdigit():
+        flag.write_text(f"refill:{int(count)}")
+    else:
+        flag.write_text("refill" if kind == "refill" else "prepare")
     return {"ok": True}
 
 

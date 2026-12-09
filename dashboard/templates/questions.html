@@ -38,7 +38,8 @@
     .chip-wait { background:#fbbf24; } .chip-set { background:#38bdf8; } .chip-done { background:#34d399; }
     .chip-botti { background:#fb7185; } .chip-bad { background:#f87171; } .chip-off { background:#52525b; }
     .chip-empty { background:transparent; border:2px dashed #71717a; }
-    .day-chip[aria-selected="true"] { outline:2px solid rgba(255,255,255,.75); outline-offset:-2px; }
+    .day-chip[aria-selected="true"] { background:#fafafa; border-color:#fafafa; }
+    .day-chip[aria-selected="true"] .chip-day, .day-chip[aria-selected="true"] .chip-num { color:#0a0a0a; }
   </style>
 </head>
 <body class="min-h-screen">
@@ -101,15 +102,24 @@
     {% endif %}
   </section>
 
+  <div class="mt-4 flex items-center gap-2" id="more">
+    <span class="text-[14px] text-[var(--muted)] flex-none">{{ c.page_more_label or '' }}</span>
+    <button type="button" class="w-10 h-10 rounded-xl border border-[#3f3f46] text-xl" aria-label="{{ c.page_more_less or '' }}" onclick="moreStep(-1)">−</button>
+    <span id="more-n" class="w-8 text-center text-[17px] font-semibold tabular-nums">{{ more_default }}</span>
+    <button type="button" class="w-10 h-10 rounded-xl border border-[#3f3f46] text-xl" aria-label="{{ c.page_more_more or '' }}" onclick="moreStep(1)">+</button>
+    <button type="button" id="more-go" class="flex-1 h-10 rounded-xl bg-[#1f1f23] border border-[#3f3f46] text-[14px] font-medium" onclick="moreGo(this)"></button>
+  </div>
+  <p id="more-msg" class="text-[13px] text-emerald-300 mt-2" hidden></p>
+
   <section class="mt-9" aria-labelledby="week-title">
     <h2 id="week-title" class="text-[17px] font-semibold">{{ c.page_week_title or '' }}</h2>
     {% if view.timeline %}
     <div class="flex gap-1.5 mt-3 overflow-x-auto pb-1" role="tablist">
       {% for day in view.timeline %}
-      <button type="button" role="tab" class="day-chip flex-none w-[calc((100%-36px)/7)] min-w-[44px] rounded-xl bg-[var(--panel)] border border-[var(--line)] py-2 text-center"
+      <button type="button" role="tab" class="day-chip flex-none min-w-[64px] px-2.5 rounded-xl bg-[var(--panel)] border border-[var(--line)] py-2 text-center"
               data-day="{{ day.date }}" aria-label="{{ day.label }}" onclick="pickDay('{{ day.date }}')">
-        <span class="block text-[12px] text-[var(--muted)]">{{ day.letter }}</span>
-        <span class="block text-[15px] font-semibold tabular-nums">{{ day.num }}</span>
+        <span class="chip-day block text-[13px] text-[#d4d4d8]">{{ day.letter }}</span>
+        <span class="chip-num block text-[15px] font-semibold tabular-nums text-[#fafafa]">{{ day.num }}</span>
         <span class="chip-dot chip-{{ day.tone }} block mx-auto mt-1 w-2.5 h-2.5 rounded-full"></span>
       </button>
       {% endfor %}
@@ -324,6 +334,20 @@ async function pushTest(button) {
 }
 
 pushState().catch(() => {});
+const MORE = {{ {'go': c.page_more_go, 'started': c.page_more_started, 'max': more_max}|tojson }};
+function moreLabel() { el('more-go').textContent = (MORE.go || '').replace('{n}', el('more-n').textContent); }
+function moreStep(delta) {
+  const n = Math.max(1, Math.min(MORE.max || 15, +el('more-n').textContent + delta));
+  el('more-n').textContent = String(n); moreLabel();
+}
+async function moreGo(button) {
+  button.disabled = true;
+  const n = el('more-n').textContent;
+  const response = await fetch('/api/question-bank/prepare?kind=refill&count=' + n, {method: 'POST'});
+  el('more-msg').hidden = false;
+  el('more-msg').textContent = response.ok ? (MORE.started || '').replace('{n}', n) : COPY.error;
+}
+moreLabel();
 const cards = [...document.querySelectorAll('.deck-card')];
 if (cards.length) {
   el('deck-count').textContent = {{ (c.page_deck_count or '{n}/{total}')|tojson }}.replace('{n}', '1').replace('{total}', String(cards.length));

@@ -437,14 +437,16 @@ def slot_times(cfg: dict) -> dict[int, str]:
     return times
 
 
-async def free_days(db, cfg: dict, today: date, days: int = 14) -> list[tuple[str, str]]:
-    """Slot days from tomorrow that hold no Botson question (proposed, approved or skipped)."""
+async def free_days(db, cfg: dict, today: date, days: int = 14, *,
+                    include_skipped: bool = False) -> list[tuple[str, str]]:
+    """Slot days from tomorrow that hold no Botson question. A day the operator skipped
+    counts as taken for the automatic fill, but he can still put a new question there."""
     times = slot_times(cfg)
     if not times:
         return []
     async with db._db.execute(
-        "SELECT DISTINCT slot_date FROM question_bank WHERE slot_date > ? "
-        "AND status IN ('proposed', 'approved', 'rejected')",
+        "SELECT DISTINCT slot_date FROM question_bank WHERE slot_date > ? AND status IN "
+        + ("('proposed', 'approved')" if include_skipped else "('proposed', 'approved', 'rejected')"),
         (today.isoformat(),),
     ) as cur:
         taken = {r[0] for r in await cur.fetchall()}
@@ -472,7 +474,7 @@ async def spare_count(db) -> int:
 
 async def fill_day(db, cfg: dict, day: str, today: date) -> dict | None:
     """Put the oldest ready spare on a free day, waiting for approval. None when no spare is left."""
-    when = dict(await free_days(db, cfg, today, 60)).get(day)
+    when = dict(await free_days(db, cfg, today, 60, include_skipped=True)).get(day)
     if not when:
         return None
     async with db._db.execute(
@@ -489,7 +491,7 @@ async def add_own(db, cfg: dict, day: str, text: str, category_key: str, topic_i
                   today: date) -> dict | None:
     """The operator's own question for a free day: saved and scheduled at once."""
     body = " ".join(str(text or "").split())
-    when = dict(await free_days(db, cfg, today, 60)).get(day)
+    when = dict(await free_days(db, cfg, today, 60, include_skipped=True)).get(day)
     if not body or not when or category_key not in topic_ids:
         return None
     [row_id] = await insert_rows(db, "own", [{"text": body, "category_key": category_key, "slot_date": day,

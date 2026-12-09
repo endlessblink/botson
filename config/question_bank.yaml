@@ -28,6 +28,9 @@ slots:
 fill_ahead_days: 7
 fill_check_minutes: 30
 min_spares: 4
+# The page's "write N new questions" stepper: default and ceiling.
+requested_default: 5
+max_requested: 15
 
 # How many candidates one generation asks for, and how many backups per slot
 # are kept ready so "swap" is instant.
