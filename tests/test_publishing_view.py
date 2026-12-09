@@ -41,12 +41,12 @@ class PublishingViewTests(unittest.TestCase):
         states = {i["id"]: i["state"] for d in view["timeline"] for i in d["items"]}
         self.assertEqual(states[1], "יוצא מחר ב-18:00 · סרטים")
         self.assertEqual(states[2], "פורסם · סרטים")
-        self.assertEqual(states[3], "בוטל")
+        self.assertNotIn(3, states)  # cancelled posts leave the page (operator 2026-12-09)
         self.assertEqual(states[4], "תקלה")
         sent = view["items"]["m2"]
         self.assertEqual(sent["actions"], [])  # information only: no buttons
         self.assertEqual([a["key"] for a in view["items"]["m1"]["actions"]], ["cancel"])
-        self.assertEqual([a["key"] for a in view["items"]["m3"]["actions"]], ["restore"])
+        self.assertNotIn("m3", view["items"])
 
     def test_waiting_and_botti(self):
         bank = [{"id": 7, "text": "q", "status": "proposed", "slot_date": "2026-12-10", "slot_time": "18:00",

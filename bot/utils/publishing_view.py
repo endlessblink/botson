@@ -91,7 +91,9 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
         elif status == "failed":
             item["state"], item["tone"] = _t(copy, "page_state_failed"), "bad"
         elif status in CANCELLED:
-            item["state"], item["tone"] = _t(copy, "page_state_cancelled"), "off"
+            # Cancelled posts leave the page (operator 2026-12-09: "why do I need this here?");
+            # the decision is already stored as feedback the writer learns from.
+            continue
             if linked:
                 item["id"] = int(linked["id"])
                 item["actions"] = [_action(copy, "restore", "bank", "undo", primary=True)]
@@ -140,11 +142,6 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
                         _action(copy, "skip_slot", "bank", "skip"),
                     ]}
             waiting.append(item)
-            days.setdefault(b["slot_date"], []).append(item)
-        elif status == "rejected" and b.get("slot_date") and not b.get("scheduled_msg_id"):
-            item = {**base, "date": b["slot_date"], "time": str(b.get("slot_time") or "")[:5], "tone": "off",
-                    "state": _t(copy, "page_state_cancelled"),
-                    "actions": [_action(copy, "restore", "bank", "undo", primary=True)]}
             days.setdefault(b["slot_date"], []).append(item)
         elif status == "whatsapp":
             botti.append({**base, "time": "", "tone": "botti", "where": _t(copy, "page_where_whatsapp"),
