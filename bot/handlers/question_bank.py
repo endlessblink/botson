@@ -112,8 +112,11 @@ async def _chat_lines(db: Database, cfg: dict) -> list[str]:
         )
     except Exception:  # noqa: BLE001 - fresh hooks are optional input
         return []
-    # Names are left out: the writer needs topics, not who said what.
-    return [f"- {redact_sensitive(str(r.get('text') or ''))[:200]}" for r in rows if str(r.get("text") or "").strip()]
+    # Only channels where several people talked count as live topics; names stay out of the prompt.
+    clean = [{**r, "text": redact_sensitive(str(r.get("text") or ""))} for r in rows]
+    return qb.live_threads(clean, min_speakers=int(cfg.get("hook_min_speakers") or 1),
+                           per_thread=int(cfg.get("hook_lines_per_thread") or 6),
+                           topic_names=await _topic_names(db))
 
 
 async def prepare_week(bot, db: Database, *, force: bool = False) -> int:
@@ -169,13 +172,14 @@ async def _build_rows(db: Database, cfg: dict, slots, week: str, today, *, count
                                weak=int(cfg.get("weak_examples") or 0), weak_since=avoid_since)
     rejections = await qb.recent_rejections(db, int(cfg.get("rejection_examples") or 0))
     chat = await _chat_lines(db, cfg)
+    approved = await qb.recent_approved(db, int(cfg.get("approved_examples") or 0))
     rules = "\n\n".join(b for b in (load_quality_rules_short(), render_learned_rules_block(),
                                     render_anchor_block()) if b)
     prompt = qb.build_prompt(
         template=_c("writer_prompt"),
         community_context=str((get_settings().get("bot") or {}).get("community_context") or ""),
         rules_block=rules, plan=plan, topic_names=names, best=best, misses=misses, rejections=rejections,
-        avoid=avoid, chat_lines=chat, count=count, week_label=week,
+        avoid=avoid, chat_lines=chat, count=count, week_label=week, approved=approved,
     )
     logger.info("question bank prompt: %d chat lines, %d best, %d misses, %d rejections, %d to avoid, %d chars",
                 len(chat), len(best), len(misses), len(rejections), len(avoid), len(prompt))
@@ -184,6 +188,13 @@ async def _build_rows(db: Database, cfg: dict, slots, week: str, today, *, count
         avoid=avoid, rejection_for=lambda t: freshness_rejection(t, scheduled_date=slots[0][0] if slots else None),
         near_duplicate=lambda t, others: near_duplicate(t, others),
     )
+    passed, interest_log = await qb.interest_filter(
+        passed, generate=lambda p: _ask(p, cfg, context="question_bank_interest", claude_model="haiku"),
+        template=_c("interest_prompt"),
+        community_context=str((get_settings().get("bot") or {}).get("community_context") or ""),
+        approved=approved, rejections=rejections, min_score=int(cfg.get("interest_min_score") or 0),
+    )
+    log += interest_log
     logger.info("question bank: %d passed for %s; %s", len(passed), week, " | ".join(log)[:2000])
     rows = qb.assign_slots(passed, slots, plan, int(cfg.get("backups_per_slot") or 0))
     placed = {r["text"] for r in rows}

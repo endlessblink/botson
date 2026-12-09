@@ -51,7 +51,15 @@ rejection_examples: 20      # newest operator rejections with their reasons
 avoid_weeks: 8              # questions sent in this window are never repeated
 explore_share: 0.2          # share of slots given to topics regardless of score
 min_posts_for_score: 3      # a topic needs this many sent questions before its score counts
-community_lines: 60         # recent member messages shown as fresh hooks
+community_lines: 200        # recent member messages read to find live topics
+# A chat topic counts as a hook only when this many different people took part in it
+# (operator 2026-12-09: questions latched onto one passing mention).
+hook_min_speakers: 3
+hook_lines_per_thread: 6
+approved_examples: 15       # recently approved questions shown to the writer as the target
+# A second, short AI pass scores each question 1-5 for "would members want to answer it";
+# below this it never reaches the operator. 0 turns the pass off.
+interest_min_score: 4
 community_hours: 96
 
 # Which AI tools write and check the questions, tried in this order. Codex is the

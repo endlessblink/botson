@@ -177,12 +177,94 @@ async def recent_rejections(db, limit: int) -> list[dict]:
         return [dict(r) for r in await cur.fetchall()]
 
 
+async def recent_approved(db, limit: int) -> list[str]:
+    """Questions the operator approved lately: the clearest picture of what he wants."""
+    async with db._db.execute(
+        "SELECT text FROM question_bank WHERE status = 'approved' ORDER BY COALESCE(decided_at, created_at) DESC LIMIT ?",
+        (int(limit),),
+    ) as cur:
+        return [r[0] for r in await cur.fetchall()]
+
+
+def live_threads(rows: Sequence[dict], *, min_speakers: int, per_thread: int,
+                 topic_names: dict[int, str] | None = None) -> list[str]:
+    """Recent chat grouped by channel, kept only where several people took part.
+
+    One message, or one person talking to themselves, is not a topic the group cares
+    about (operator 2026-12-09: questions latched onto things nobody found interesting).
+    """
+    threads: dict = {}
+    for row in rows:
+        text = str(row.get("text") or "").strip()
+        if not text:
+            continue
+        item = threads.setdefault(row.get("thread_id"), {"speakers": set(), "lines": []})
+        item["speakers"].add(row.get("sender_name") or "")
+        item["lines"].append(text)
+    out = []
+    ranked = sorted(threads.items(), key=lambda kv: (-len(kv[1]["speakers"]), -len(kv[1]["lines"])))
+    for thread_id, item in ranked:
+        if len(item["speakers"]) < min_speakers:
+            continue
+        name = (topic_names or {}).get(thread_id) if thread_id is not None else None
+        out.append(f"[{name or thread_id}] ({len(item['speakers'])} / {len(item['lines'])})")
+        out += [f"  - {line[:200]}" for line in item["lines"][-per_thread:]]
+    return out
+
+
+def parse_interest(raw: str | None) -> dict[int, tuple[int, str]]:
+    """{"scores": [{"id": 0, "score": 1-5, "why": "..."}]} -> {id: (score, why)}."""
+    if not raw:
+        return {}
+    start, end = raw.find("{"), raw.rfind("}")
+    try:
+        data = json.loads(raw[start:end + 1]) if start >= 0 and end > start else {}
+    except (ValueError, TypeError):
+        return {}
+    out = {}
+    for item in data.get("scores") or []:
+        try:
+            out[int(item["id"])] = (int(item["score"]), str(item.get("why") or ""))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+async def interest_filter(candidates: Sequence[dict], *, generate: Callable[[str], Awaitable[str | None]],
+                          template: str, community_context: str, approved: Sequence[str],
+                          rejections: Sequence[dict], min_score: int) -> tuple[list[dict], list[str]]:
+    """Second opinion on one question only: would members who did not see the chat want to answer?
+
+    Fails open (keeps everything) when the call fails; the operator still approves each question.
+    """
+    if not candidates or not template or min_score <= 0:
+        return list(candidates), []
+    listing = "\n".join(f"{i}. {c['text']}" for i, c in enumerate(candidates))
+    prompt = template.format(
+        community_context=community_context.strip(),
+        approved="\n".join(f"- {t[:200]}" for t in approved) or "-",
+        rejected="\n".join(f"- {r['original_text'][:200]}" for r in rejections) or "-",
+        questions=listing,
+    )
+    scores = parse_interest(await generate(prompt))
+    if not scores:
+        return list(candidates), ["interest: no usable answer, all kept"]
+    kept, log = [], []
+    for i, candidate in enumerate(candidates):
+        score, why = scores.get(i, (min_score, ""))
+        if score >= min_score:
+            kept.append(candidate)
+        else:
+            log.append(f"interest {score}: {candidate['text'][:60]} -> {why[:120]}")
+    return kept, log
+
+
 # -------------------------------------------------------------- generation ---
 
 def build_prompt(*, template: str, community_context: str, rules_block: str, plan: Sequence[TopicScore],
                  topic_names: dict[int, str], best: Sequence[dict], misses: Sequence[dict],
                  rejections: Sequence[dict], avoid: Sequence[str], chat_lines: Sequence[str],
-                 count: int, week_label: str) -> str:
+                 count: int, week_label: str, approved: Sequence[str] = ()) -> str:
     """Fill the operator-editable template (config/copy/question_bank.yaml)."""
     def lines(items):
         return "\n".join(items) if items else "-"
@@ -206,6 +288,7 @@ def build_prompt(*, template: str, community_context: str, rules_block: str, pla
         community_context=community_context.strip(), rules=rules_block.strip(), topics=topics_block,
         best=best_block, misses=miss_block, rejections=reject_block, avoid=avoid_block,
         chat=chat_block, count=count, week=week_label,
+        approved=lines(f"- {t[:200]}" for t in approved),
     )
 
 
@@ -404,11 +487,17 @@ async def whatsapp_pick(db) -> dict | None:
 ACTIONS = ("approve", "edit", "swap", "whatsapp", "botson", "skip", "undo")
 
 
-async def record_feedback(db, row: dict, verdict: str, *, corrected: str | None = None) -> None:
+async def record_feedback(db, row: dict, verdict: str, *, corrected: str | None = None,
+                          reason_key: str | None = None) -> None:
+    """Every operator verdict is a learning signal; removals carry a reason so the writer sees them."""
+    reason = None
+    if reason_key:
+        from .copy import load_copy
+        reason = load_copy("question_bank", reason_key, default="") or None
     try:
         await db.record_content_feedback(
             source=FEEDBACK_SOURCE, content_type="discussion", original_text=row["text"],
-            verdict=verdict, topic_key=row.get("category_key"), corrected_text=corrected,
+            verdict=verdict, topic_key=row.get("category_key"), corrected_text=corrected, reason=reason,
         )
     except Exception as error:  # noqa: BLE001 - feedback capture must not block the tap
         logger.warning("question bank feedback not stored: %s", error)
@@ -564,10 +653,11 @@ async def act(db, row_id: int, action: str, cfg: dict, *, text: str | None = Non
         await record_feedback(db, row, "accepted_after_edit", corrected=body)
     elif action == "skip":
         await set_status(db, row_id, "rejected", review_note="slot skipped by operator")
+        await record_feedback(db, row, "rejected", reason_key="feedback_removed")
     else:  # swap / whatsapp: the slot takes the next ready backup
         if action == "swap":
             await set_status(db, row_id, "replaced")
-            await record_feedback(db, row, "rejected")
+            await record_feedback(db, row, "rejected", reason_key="feedback_swapped")
         else:
             await set_status(db, row_id, "whatsapp")
             await record_feedback(db, row, "accepted")
