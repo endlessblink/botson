@@ -435,15 +435,68 @@ async def set_status(db, row_id: int, status: str, **fields) -> None:
     await db._db.commit()
 
 
-async def next_backup(db, row: dict) -> dict | None:
+def _stems(text: str, cfg: dict) -> set[str]:
+    """Content words with the common one-letter Hebrew prefixes taken off, so that
+    "במשחק" and "משחק", "הבגדים" and "בגדים" count as the same word."""
+    from .freshness import _content_tokens
+
+    prefixes = str(cfg.get("theme_prefixes") or "")
+    stop = {str(w) for w in cfg.get("theme_stopwords") or []}
+    out = set()
+    for token in _content_tokens(text):
+        while len(token) > 3 and token[0] in prefixes:
+            token = token[1:]
+        if token not in stop and len(token) > 1:
+            out.add(token)
+    return out
+
+
+def same_theme(text: str, other: str, cfg: dict) -> bool:
+    """Two questions on the same subject: they share enough content words."""
+    need = int(cfg.get("theme_overlap") or 0)
+    return bool(need) and len(_stems(text, cfg) & _stems(other, cfg)) >= need
+
+
+async def removed_texts(db) -> list[str]:
+    """Every question the operator removed or swapped out. None of them, or anything on
+    the same subject, may come back (operator 2026-12-09: "if I rejected it, it must not return")."""
+    async with db._db.execute("SELECT text FROM question_bank WHERE status IN ('rejected', 'replaced')") as cur:
+        return [r[0] for r in await cur.fetchall()]
+
+
+async def retire_like(db, cfg: dict, texts: Sequence[str]) -> int:
+    """Unused spares on the subject of a removed question are retired, never offered."""
+    async with db._db.execute("SELECT id, text FROM question_bank WHERE status = 'backup'") as cur:
+        spares = [dict(r) for r in await cur.fetchall()]
+    retired = 0
+    for spare in spares:
+        if any(spare["text"] == t or same_theme(spare["text"], t, cfg) for t in texts):
+            await set_status(db, spare["id"], "rejected", review_note="retired: same subject as a removed question")
+            retired += 1
+    return retired
+
+
+async def _clean_spare(db, cfg: dict, sql: str, params: tuple) -> dict | None:
+    """The first spare from `sql` that is not on a removed subject (those are retired on the way)."""
+    removed = await removed_texts(db)
+    async with db._db.execute(sql, params) as cur:
+        candidates = [dict(r) for r in await cur.fetchall()]
+    for spare in candidates:
+        if any(spare["text"] == t or same_theme(spare["text"], t, cfg) for t in removed):
+            await set_status(db, spare["id"], "rejected", review_note="retired: same subject as a removed question")
+            continue
+        return spare
+    return None
+
+
+async def next_backup(db, row: dict, cfg: dict | None = None) -> dict | None:
     """Same slot first; otherwise any unused backup from the newest batch."""
-    async with db._db.execute(
+    return await _clean_spare(
+        db, cfg or {},
         """SELECT * FROM question_bank WHERE status = 'backup'
-            ORDER BY (slot_date = ? AND slot_time = ?) DESC, (category_key = ?) DESC, id ASC LIMIT 1""",
+            ORDER BY (slot_date = ? AND slot_time = ?) DESC, (category_key = ?) DESC, id ASC""",
         (row.get("slot_date"), row.get("slot_time"), row.get("category_key")),
-    ) as cur:
-        found = await cur.fetchone()
-    return dict(found) if found else None
+    )
 
 
 async def rows_for_slots(db, statuses: Sequence[str], date_from: str) -> list[dict]:
@@ -566,10 +619,8 @@ async def fill_day(db, cfg: dict, day: str, today: date) -> dict | None:
     when = dict(await free_days(db, cfg, today, 60, include_skipped=True)).get(day)
     if not when:
         return None
-    async with db._db.execute(
-        "SELECT * FROM question_bank WHERE status = 'backup' AND slot_date IS NULL ORDER BY id LIMIT 1"
-    ) as cur:
-        spare = await cur.fetchone()
+    spare = await _clean_spare(
+        db, cfg, "SELECT * FROM question_bank WHERE status = 'backup' AND slot_date IS NULL ORDER BY id", ())
     if not spare:
         return None
     await set_status(db, int(spare["id"]), "proposed", slot_date=day, slot_time=when)
@@ -601,8 +652,8 @@ async def autofill(db, cfg: dict, today: date) -> list[dict]:
     return filled
 
 
-async def _backup_into_slot(db, row: dict) -> dict | None:
-    backup = await next_backup(db, row)
+async def _backup_into_slot(db, row: dict, cfg: dict | None = None) -> dict | None:
+    backup = await next_backup(db, row, cfg)
     if not backup:
         return None
     await set_status(db, backup["id"], "proposed", slot_date=row["slot_date"], slot_time=row["slot_time"])
@@ -654,14 +705,16 @@ async def act(db, row_id: int, action: str, cfg: dict, *, text: str | None = Non
     elif action == "skip":
         await set_status(db, row_id, "rejected", review_note="slot skipped by operator")
         await record_feedback(db, row, "rejected", reason_key="feedback_removed")
+        await retire_like(db, cfg, [row["text"]])
     else:  # swap / whatsapp: the slot takes the next ready backup
         if action == "swap":
             await set_status(db, row_id, "replaced")
             await record_feedback(db, row, "rejected", reason_key="feedback_swapped")
+            await retire_like(db, cfg, [row["text"]])
         else:
             await set_status(db, row_id, "whatsapp")
             await record_feedback(db, row, "accepted")
-        return {"ok": True, "row": await get(db, row_id), "replacement": await _backup_into_slot(db, row)}
+        return {"ok": True, "row": await get(db, row_id), "replacement": await _backup_into_slot(db, row, cfg)}
     return {"ok": True, "row": await get(db, row_id)}
 
 

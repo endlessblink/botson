@@ -74,3 +74,45 @@ class RemovalIsALessonTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemovedNeverReturnsTests(unittest.TestCase):
+    """Operator 2026-12-09: 'if I rejected a suggestion it must not come back!!!'
+    Production case: after he removed a question about clothes giving an edge in games,
+    the swap offered a spare asking which game he enjoyed picking clothes in."""
+
+    REMOVED = "במשחק שבו בגדים נותנים יתרון, איזה יתרון היה גורם לכם לוותר על המראה של הדמות?"
+    TWIN = "באיזה משחק נהניתם במיוחד לבחור בגדים לדמות שלכם?"
+    OTHER = "איזה שיר הייתם שמים ברגע שהאימון מתחיל להיות קשה?"
+
+    def test_same_subject_is_caught_other_subjects_are_not(self):
+        cfg = qb.config()
+        self.assertTrue(qb.same_theme(self.TWIN, self.REMOVED, cfg))
+        self.assertFalse(qb.same_theme(self.OTHER, self.REMOVED, cfg))
+
+    def test_swap_and_fill_never_offer_a_removed_subject(self):
+        tmp = tempfile.TemporaryDirectory()
+        path = os.path.join(tmp.name, "t.db")
+        cfg = qb.config()
+
+        async def run():
+            db = Database(path)
+            await db.init()
+            await qb.ensure_schema(db)
+            ids = await qb.insert_rows(db, "b", [
+                {"text": self.REMOVED, "category_key": "movies", "slot_date": "2030-01-01", "slot_time": "18:00",
+                 "status": "proposed"},
+                {"text": self.TWIN, "category_key": "movies", "slot_date": "2030-01-01", "slot_time": "18:00",
+                 "status": "backup"},
+                {"text": self.OTHER, "category_key": "movies", "slot_date": None, "slot_time": None,
+                 "status": "backup"},
+            ], {"movies": 54})
+            result = await qb.act(db, ids[0], "swap", cfg)
+            twin = await qb.get(db, ids[1])
+            await db.close()
+            return result, twin
+
+        result, twin = asyncio.run(run())
+        tmp.cleanup()
+        self.assertEqual(twin["status"], "rejected")
+        self.assertEqual(result["replacement"]["text"], self.OTHER)

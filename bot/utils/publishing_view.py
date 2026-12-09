@@ -158,15 +158,12 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
                 "kind": _kind(copy, "discussion"), "where": _where(copy, target, None, topic_names),
                 "text": _t(copy, "page_free_text"), "editable": False, "move": False, "hook": "",
                 "state": _t(copy, "page_state_free"),
-                "actions": [
-                    _action(copy, "suggest", "day", "suggest", primary=True),
-                    _action(copy, "own", "day", "own"),
-                ]}
+                "actions": [_action(copy, "own", "day", "own", primary=True)]}
         days.setdefault(iso, []).append(item)
 
     # Quick actions sit on the row itself (operator 2026-12-09: "not open every message");
     # the sheet stays for editing. Short labels, same endpoints as the sheet.
-    quick_keys = ("approve", "swap", "skip_slot", "suggest", "to_botson", "cancel_botti", "cancel", "restore")
+    quick_keys = ("approve", "swap", "skip_slot", "own", "to_botson", "cancel_botti", "cancel", "restore")
     for group in (waiting, botti, *days.values()):
         for item in group:
             if "quick" in item:

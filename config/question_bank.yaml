@@ -28,6 +28,11 @@ slots:
 fill_ahead_days: 7
 fill_check_minutes: 30
 min_spares: 4
+# A spare is never offered when it shares this many content words with a question the
+# operator removed or swapped (operator 2026-12-09: "if I rejected it, it must not return").
+theme_overlap: 2
+theme_prefixes: "הבלמשוכ"
+theme_stopwords: [איזה, איזו, אילו, באיזה, באיזו, לכם, אתכם, שלכם, אצלכם, הייתם, הכי, שלא, משהו, דווקא, במיוחד, יותר, כשאתם, אתם, מה, מי, למה, איך, כמה, גורם, גרם, ראשון, ראשונה, קטן, טוב, עושה, היה, אחרת, הרבה]
 # The page's "write N new questions" stepper: default and ceiling.
 requested_default: 5
 max_requested: 15

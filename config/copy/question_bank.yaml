@@ -188,7 +188,7 @@ type_names:
 
 # Free days on the publishing page (operator 2026-12-09: "how do I keep adding questions")
 page_state_free: "יום פנוי, אין עדיין שאלה"
-page_free_text: "לחיצה כאן מוסיפה שאלה ליום הזה"
+page_free_text: "אין עדיין שאלה ליום הזה. שאלות חדשות נכנסות לימים הפנויים לבד"
 page_do_suggest: "להציע לי שאלה ליום הזה"
 page_do_own: "לפרסם את השאלה שכתבתי"
 page_own_label: "או לכתוב שאלה משלך"
@@ -202,6 +202,7 @@ page_quick_approve: "לאשר"
 page_quick_swap: "להחליף"
 page_quick_skip_slot: "להוריד"
 page_quick_suggest: "להציע שאלה"
+page_quick_own: "לכתוב שאלה משלי"
 page_quick_to_botson: "לבוטסון"
 page_quick_cancel_botti: "להוריד"
 page_quick_cancel: "להוריד"
