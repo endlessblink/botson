@@ -74,6 +74,16 @@ class QuestionBankPageTests(unittest.TestCase):
         self.assertEqual(client.get("/questions/manifest.webmanifest").json()["start_url"], "/questions")
         client.__exit__(None, None, None)
 
+    def test_android_app_is_trusted_and_downloadable(self):
+        android = {"package": "com.noam.botson", "sha256": "AA:BB"}
+        with TestClient(dashboard_app.app) as anon:
+            self.assertEqual(anon.get("/.well-known/assetlinks.json").status_code, 404)
+            with patch.object(qb, "config", return_value={"android_app": android}):
+                target = anon.get("/.well-known/assetlinks.json").json()[0]["target"]
+            apk = anon.get("/static/botson.apk")
+        self.assertEqual((target["package_name"], target["sha256_cert_fingerprints"]), ("com.noam.botson", ["AA:BB"]))
+        self.assertTrue(apk.content.startswith(b"PK"))
+
     def test_edit_schedules_the_operator_text(self):
         client = self._client()
         r = client.post("/api/question-bank/action", json={"id": self.ids[0], "action": "edit",

@@ -6,6 +6,12 @@
 # Kept outside settings.yaml because the dashboard rewrites that file live.
 enabled: true
 
+# The Android app that opens the publishing page (android/build-apk.sh). Chrome shows it
+# full screen, without an address bar, only when this matches the app's signing key.
+android_app:
+  package: com.noam.botson
+  sha256: "2B:C0:A1:AB:0B:16:2B:DD:4A:19:DA:7E:29:43:36:14:B9:27:E2:8B:5F:CC:56:3B:A2:BC:52:92:2A:12:BD:D4"
+
 # Weekly run that prepares the coming week (0=Sunday ... 6=Saturday, Israel time).
 prepare_day: 4
 prepare_time: "10:00"

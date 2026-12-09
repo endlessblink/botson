@@ -1874,6 +1874,21 @@ self.addEventListener('notificationclick', (event) => {
 """
 
 
+@app.get("/.well-known/assetlinks.json")
+async def android_asset_links():
+    """Public by design: Chrome reads it to trust the Android app with this site."""
+    from bot.utils import question_bank as qbank
+
+    android = qbank.config().get("android_app") or {}
+    if not android.get("package") or not android.get("sha256"):
+        raise HTTPException(status_code=404)
+    return JSONResponse([{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {"namespace": "android_app", "package_name": android["package"],
+                   "sha256_cert_fingerprints": [android["sha256"]]},
+    }])
+
+
 @app.get("/questions-sw.js")
 async def question_bank_service_worker():
     """Service worker for the questions page: shows the weekly review notification."""

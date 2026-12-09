@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Botson</string>
+    <color name="page">#0a0a0a</color>
+    <color name="icon_back">#171723</color>
+    <style name="Launch" parent="android:Theme.Translucent.NoTitleBar" />
+</resources>
