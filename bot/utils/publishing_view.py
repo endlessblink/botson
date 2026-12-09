@@ -180,7 +180,17 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
     timeline = []
     for iso in sorted(days):
         items = sorted(days[iso], key=lambda i: (i.get("time") or "", i["ref"]))
-        timeline.append({"date": iso, "label": _day(copy, iso, today), "items": items})
+        tones = {i.get("tone") for i in items}
+        tone = next((t for t in ("wait", "empty", "bad", "set", "botti", "done") if t in tones), "off")
+        try:
+            day = date.fromisoformat(iso)
+            letters = list(copy.get("day_letters") or [])
+            letter = letters[(day.weekday() + 1) % 7] if len(letters) == 7 else ""
+            num = str(day.day)
+        except ValueError:
+            letter, num = "", iso
+        timeline.append({"date": iso, "label": _day(copy, iso, today), "items": items,
+                         "letter": letter, "num": num, "tone": tone})
     waiting.sort(key=lambda i: (i.get("date") or "", i.get("time") or ""))
     items = {i["ref"]: i for group in (waiting, botti, *[d["items"] for d in timeline]) for i in group}
     return {"waiting": waiting, "timeline": timeline, "botti": botti, "items": items}

@@ -199,3 +199,16 @@ page_quick_cancel: "להוריד"
 page_quick_restore: "להחזיר"
 page_quick_more: "עוד"
 page_tap_hint: "אפשר לאשר, להחליף או להוריד ישר מכאן. לחיצה על הטקסט פותחת עריכה."
+
+# One card at a time + week strip (operator chose design A, 2026-12-09)
+day_letters: ["א", "ב", "ג", "ד", "ה", "ו", "ש"]
+page_deck_count: "{n} מתוך {total}"
+page_deck_hint: "אחרי כל פעולה מגיעה השאלה הבאה · לחיצה על הטקסט פותחת עריכה"
+page_week_title: "הימים הקרובים"
+page_legend_wait: "מחכה לך"
+page_legend_set: "מתוזמן"
+page_legend_done: "פורסם"
+page_legend_empty: "יום פנוי"
+page_botti_line: "אצל בוטי: {n} בתור"
+page_botti_show: "לראות"
+page_day_empty: "אין כלום ביום הזה."

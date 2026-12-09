@@ -35,6 +35,10 @@
     @media (prefers-reduced-motion: reduce) { dialog[open] .sheet { animation:none; } }
     .sheet { position:absolute; inset-inline:0; bottom:0; max-width:36rem; margin-inline:auto; max-height:88vh; overflow:auto; background:#17171a; border-top:1px solid #2e2e33; border-radius:22px 22px 0 0; padding:12px 16px calc(18px + env(safe-area-inset-bottom)); color:#fafafa; box-shadow: 0 -12px 40px rgba(0,0,0,.45); }
     [hidden] { display:none !important; }
+    .chip-wait { background:#fbbf24; } .chip-set { background:#38bdf8; } .chip-done { background:#34d399; }
+    .chip-botti { background:#fb7185; } .chip-bad { background:#f87171; } .chip-off { background:#52525b; }
+    .chip-empty { background:transparent; border:2px dashed #71717a; }
+    .day-chip[aria-selected="true"] { outline:2px solid rgba(255,255,255,.75); outline-offset:-2px; }
   </style>
 </head>
 <body class="min-h-screen">
@@ -71,32 +75,69 @@
 
 <main class="max-w-xl mx-auto px-4 pt-6 pb-24">
   <section aria-labelledby="waiting-title">
-    <h2 id="waiting-title" class="text-[19px] font-semibold">{{ c.page_waiting_title or '' }}{% if view.waiting %} <span class="text-amber-300">· {{ view.waiting|length }}</span>{% endif %}</h2>
+    <div class="flex items-baseline justify-between gap-3">
+      <h2 id="waiting-title" class="text-[19px] font-semibold">{{ c.page_waiting_title or '' }}</h2>
+      {% if view.waiting %}<span id="deck-count" class="text-[15px] text-amber-300 tabular-nums"></span>{% endif %}
+    </div>
     {% if view.waiting %}
-    <p class="text-[14px] text-[var(--muted)] mt-1">{{ c.page_tap_hint or '' }}</p>
-    <div class="group mt-3">{% for i in view.waiting %}{{ item_row(i, false) }}{% endfor %}</div>
+    <div class="h-1.5 rounded-full bg-[#26262b] mt-2" aria-hidden="true"><div id="deck-bar" class="h-1.5 rounded-full bg-amber-400 transition-[width] duration-300"></div></div>
+    {% for i in view.waiting %}
+    <article class="deck-card mt-4 rounded-2xl bg-[var(--panel)] border border-[var(--line)] p-5 shadow-[0_10px_30px_rgba(0,0,0,.45)]" data-ref="{{ i.ref }}" {% if not loop.first %}hidden{% endif %}>
+      <p class="text-[13px] text-[var(--muted)]">{{ i.kind }}{% if i.where %} · {{ i.where }}{% endif %}</p>
+      <p class="text-[15px] text-amber-300 mt-1">{{ i.state }}{% if i.when %} · {{ i.when }}{% endif %}</p>
+      <button type="button" class="block w-full text-right text-[21px] leading-relaxed font-medium mt-4" onclick="openItem('{{ i.ref }}')">{{ i.text }}</button>
+      {% if i.hook %}<p class="text-[13px] text-[var(--muted)] mt-3">💡 {{ i.hook }}</p>{% endif %}
+      <div class="quick grid grid-cols-{{ i.quick|length if i.quick|length <= 3 else 3 }} gap-2 mt-6">
+        {% for a in i.quick %}
+        <button type="button" class="h-12 rounded-xl text-[16px] {% if a.primary %}bg-emerald-600 hover:bg-emerald-500 text-white font-semibold{% elif a.key in ['cancel', 'skip_slot', 'cancel_botti'] %}border border-red-400/40 text-red-300 hover:bg-red-500/10{% else %}border border-[#3f3f46] hover:bg-[#1f1f23]{% endif %}"
+                onclick="quick(this, '{{ i.ref }}', {{ loop.index0 }})">{{ a.label }}</button>
+        {% endfor %}
+      </div>
+      <p class="text-center text-[13px] text-[#71717a] mt-3">{{ c.page_deck_hint or '' }}</p>
+    </article>
+    {% endfor %}
     {% else %}
     <p class="text-[15px] text-[var(--muted)] mt-2">{{ c.page_waiting_empty or '' }}</p>
     {% endif %}
   </section>
 
-  {% if view.botti %}
-  <section class="mt-10" aria-labelledby="botti-title">
-    <h2 id="botti-title" class="text-[19px] font-semibold">{{ c.page_botti_title or '' }} <span class="text-rose-300">· {{ view.botti|length }}</span></h2>
-    <div class="group mt-3">{% for i in view.botti %}{{ item_row(i, false) }}{% endfor %}</div>
-  </section>
-  {% endif %}
-
-  <section class="mt-10" aria-labelledby="timeline-title">
-    <h2 id="timeline-title" class="text-[19px] font-semibold">{{ c.page_timeline_title or '' }}</h2>
-    <p class="text-[14px] text-[var(--muted)] mt-1">{{ c.page_fill_hint or '' }}</p>
+  <section class="mt-9" aria-labelledby="week-title">
+    <h2 id="week-title" class="text-[17px] font-semibold">{{ c.page_week_title or '' }}</h2>
+    {% if view.timeline %}
+    <div class="flex gap-1.5 mt-3 overflow-x-auto pb-1" role="tablist">
+      {% for day in view.timeline %}
+      <button type="button" role="tab" class="day-chip flex-none w-[calc((100%-36px)/7)] min-w-[44px] rounded-xl bg-[var(--panel)] border border-[var(--line)] py-2 text-center"
+              data-day="{{ day.date }}" aria-label="{{ day.label }}" onclick="pickDay('{{ day.date }}')">
+        <span class="block text-[12px] text-[var(--muted)]">{{ day.letter }}</span>
+        <span class="block text-[15px] font-semibold tabular-nums">{{ day.num }}</span>
+        <span class="chip-dot chip-{{ day.tone }} block mx-auto mt-1 w-2.5 h-2.5 rounded-full"></span>
+      </button>
+      {% endfor %}
+    </div>
+    <p class="text-[12px] text-[var(--muted)] mt-2 flex flex-wrap gap-x-3 gap-y-1">
+      <span><i class="chip-dot chip-wait inline-block w-2 h-2 rounded-full"></i> {{ c.page_legend_wait or '' }}</span>
+      <span><i class="chip-dot chip-set inline-block w-2 h-2 rounded-full"></i> {{ c.page_legend_set or '' }}</span>
+      <span><i class="chip-dot chip-done inline-block w-2 h-2 rounded-full"></i> {{ c.page_legend_done or '' }}</span>
+      <span><i class="chip-dot chip-empty inline-block w-2 h-2 rounded-full"></i> {{ c.page_legend_empty or '' }}</span>
+    </p>
     {% for day in view.timeline %}
-    <h3 class="mt-6 mb-2 text-[15px] font-semibold text-[#d4d4d8]">{{ day.label }}</h3>
-    <div class="group">{% for i in day['items'] %}{{ item_row(i, true) }}{% endfor %}</div>
+    <div class="day-panel mt-3" data-day="{{ day.date }}" hidden>
+      <h3 class="mb-2 text-[15px] font-semibold text-[#d4d4d8]">{{ day.label }}</h3>
+      <div class="group">{% for i in day['items'] %}{{ item_row(i, true) }}{% endfor %}</div>
+    </div>
+    {% endfor %}
     {% else %}
     <p class="mt-2 text-[15px] text-[var(--muted)]">{{ c.page_timeline_empty or '' }}</p>
-    {% endfor %}
+    {% endif %}
   </section>
+
+  {% if view.botti %}
+  <section class="mt-8" aria-labelledby="botti-title">
+    <p id="botti-title" class="text-[14px] text-[var(--muted)]">{{ c.page_botti_line|replace('{n}', view.botti|length|string) if c.page_botti_line else '' }} ·
+      <button type="button" class="underline" onclick="document.getElementById('botti-list').hidden = !document.getElementById('botti-list').hidden">{{ c.page_botti_show or '' }}</button></p>
+    <div id="botti-list" class="group mt-3" hidden>{% for i in view.botti %}{{ item_row(i, false) }}{% endfor %}</div>
+  </section>
+  {% endif %}
 
   <div id="push" class="mt-12 pt-5 border-t border-[#1f1f23]" hidden>
     <button type="button" id="push-on" class="w-full h-11 rounded-xl border border-[#3f3f46] text-[15px] hover:bg-[#1b1b1f]" onclick="pushOn(this)" hidden>{{ c.page_push_on or '[copy missing]' }}</button>
@@ -283,6 +324,18 @@ async function pushTest(button) {
 }
 
 pushState().catch(() => {});
+const cards = [...document.querySelectorAll('.deck-card')];
+if (cards.length) {
+  el('deck-count').textContent = {{ (c.page_deck_count or '{n}/{total}')|tojson }}.replace('{n}', '1').replace('{total}', String(cards.length));
+  el('deck-bar').style.width = (100 / cards.length) + '%';
+}
+function pickDay(iso) {
+  document.querySelectorAll('.day-chip').forEach(b => b.setAttribute('aria-selected', String(b.dataset.day === iso)));
+  document.querySelectorAll('.day-panel').forEach(p => p.hidden = p.dataset.day !== iso);
+  sessionStorage.setItem('qDay', iso);
+}
+const days = [...document.querySelectorAll('.day-chip')].map(b => b.dataset.day);
+if (days.length) pickDay(days.includes(sessionStorage.getItem('qDay')) ? sessionStorage.getItem('qDay') : days[0]);
 const savedY = sessionStorage.getItem('qY');
 if (savedY) { sessionStorage.removeItem('qY'); window.scrollTo(0, +savedY); }
 window.addEventListener('beforeunload', () => sessionStorage.setItem('qY', String(window.scrollY)));
