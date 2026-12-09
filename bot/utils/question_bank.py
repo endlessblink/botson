@@ -426,27 +426,88 @@ async def schedule(db, row: dict, cfg: dict, *, text: str | None = None) -> int:
     return msg_id
 
 
-async def free_slot(db, cfg: dict, today: date, days: int = 14) -> tuple[str, str] | None:
-    """First day from tomorrow with no Botson bank question, at that weekday's slot time."""
-    times = {}
+def slot_times(cfg: dict) -> dict[int, str]:
+    """Hebrew weekday (0=Sunday) -> posting time, from the configured slots."""
+    times: dict[int, str] = {}
     for slot in cfg.get("slots") or []:
         try:
             times.setdefault(int(slot["day"]) % 7, str(slot["time"])[:5])
         except (KeyError, TypeError, ValueError):
             continue
+    return times
+
+
+async def free_days(db, cfg: dict, today: date, days: int = 14) -> list[tuple[str, str]]:
+    """Slot days from tomorrow that hold no Botson question (proposed, approved or skipped)."""
+    times = slot_times(cfg)
     if not times:
-        return None
-    fallback = next(iter(times.values()))
+        return []
     async with db._db.execute(
-        "SELECT DISTINCT slot_date FROM question_bank WHERE slot_date > ? AND status IN ('proposed', 'approved')",
+        "SELECT DISTINCT slot_date FROM question_bank WHERE slot_date > ? "
+        "AND status IN ('proposed', 'approved', 'rejected')",
         (today.isoformat(),),
     ) as cur:
         taken = {r[0] for r in await cur.fetchall()}
+    out = []
     for offset in range(1, days + 1):
         day = today + timedelta(days=offset)
-        if day.isoformat() not in taken:
-            return day.isoformat(), times.get((day.weekday() + 1) % 7, fallback)
-    return None
+        weekday = (day.weekday() + 1) % 7
+        if weekday in times and day.isoformat() not in taken:
+            out.append((day.isoformat(), times[weekday]))
+    return out
+
+
+async def free_slot(db, cfg: dict, today: date, days: int = 14) -> tuple[str, str] | None:
+    """First free slot day from tomorrow."""
+    found = await free_days(db, cfg, today, days)
+    return found[0] if found else None
+
+
+async def spare_count(db) -> int:
+    async with db._db.execute(
+        "SELECT COUNT(*) FROM question_bank WHERE status = 'backup' AND slot_date IS NULL"
+    ) as cur:
+        return int((await cur.fetchone())[0])
+
+
+async def fill_day(db, cfg: dict, day: str, today: date) -> dict | None:
+    """Put the oldest ready spare on a free day, waiting for approval. None when no spare is left."""
+    when = dict(await free_days(db, cfg, today, 60)).get(day)
+    if not when:
+        return None
+    async with db._db.execute(
+        "SELECT * FROM question_bank WHERE status = 'backup' AND slot_date IS NULL ORDER BY id LIMIT 1"
+    ) as cur:
+        spare = await cur.fetchone()
+    if not spare:
+        return None
+    await set_status(db, int(spare["id"]), "proposed", slot_date=day, slot_time=when)
+    return await get(db, int(spare["id"]))
+
+
+async def add_own(db, cfg: dict, day: str, text: str, category_key: str, topic_ids: dict[str, int],
+                  today: date) -> dict | None:
+    """The operator's own question for a free day: saved and scheduled at once."""
+    body = " ".join(str(text or "").split())
+    when = dict(await free_days(db, cfg, today, 60)).get(day)
+    if not body or not when or category_key not in topic_ids:
+        return None
+    [row_id] = await insert_rows(db, "own", [{"text": body, "category_key": category_key, "slot_date": day,
+                                              "slot_time": when, "status": "proposed"}], topic_ids)
+    row = await get(db, row_id)
+    await schedule(db, row, cfg)
+    return await get(db, row_id)
+
+
+async def autofill(db, cfg: dict, today: date) -> list[dict]:
+    """Fill the coming free days from the ready spares; the operator approves each."""
+    filled = []
+    for day, _ in await free_days(db, cfg, today, int(cfg.get("fill_ahead_days") or 0)):
+        row = await fill_day(db, cfg, day, today)
+        if not row:
+            break
+        filled.append(row)
+    return filled
 
 
 async def _backup_into_slot(db, row: dict) -> dict | None:

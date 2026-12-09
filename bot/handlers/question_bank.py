@@ -370,8 +370,15 @@ async def on_edit_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await message.reply_text(_c("edit_saved"))
 
 
+_refilling = False
+
+
 async def _refill(bot, db: Database) -> None:
-    """No backup left: write a fresh batch of spares (background, may take minutes)."""
+    """Few ready questions left: write a fresh batch of spares (background, may take minutes)."""
+    global _refilling
+    if _refilling:
+        return
+    _refilling = True
     try:
         cfg = qb.config()
         today = datetime.now(_TZ).date()
@@ -379,8 +386,31 @@ async def _refill(bot, db: Database) -> None:
         week = _c("week_label", start=slots[0][0], end=slots[-1][0]) if slots else ""
         rows = await _build_rows(db, cfg, [], week, today)
         await _send_spares(bot, _reviewers(cfg), rows)
+        await _autofill(db, cfg)
     except Exception:  # noqa: BLE001
         logger.exception("question bank refill failed")
+    finally:
+        _refilling = False
+
+
+async def _autofill(db: Database, cfg: dict) -> int:
+    """Free days in the coming week get a ready question, waiting for the operator's approval."""
+    filled = await qb.autofill(db, cfg, datetime.now(_TZ).date())
+    if filled:
+        await _push(db, "push_ready", count=len(filled))
+    return len(filled)
+
+
+async def fill_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Keep the coming days filled, and write more questions before the ready ones run out."""
+    cfg = qb.config()
+    if not cfg.get("enabled"):
+        return
+    db: Database = context.bot_data["db"]
+    await qb.ensure_schema(db)
+    await _autofill(db, cfg)
+    if await qb.spare_count(db) < int(cfg.get("min_spares") or 0):
+        context.application.create_task(_refill(context.bot, db))
 
 
 # -------------------------------------------------------------------- jobs ---
@@ -454,6 +484,8 @@ def setup_jobs(app) -> None:
     jq.run_daily(reminder_job, time=dtime(rh, rm, tzinfo=_TZ), name="question_bank_reminder")
     jq.run_repeating(untouched_job, interval=300, first=120, name="question_bank_untouched")
     jq.run_repeating(flag_job, interval=10, first=15, name="question_bank_flag")
+    jq.run_repeating(fill_job, interval=int(qb.config().get("fill_check_minutes") or 30) * 60, first=120,
+                     name="question_bank_fill")
 
 
 def register(app) -> None:

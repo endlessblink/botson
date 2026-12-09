@@ -1783,12 +1783,64 @@ async def question_bank_page(request: Request, db: Database = Depends(get_db)):
                        for r in await db.get_verified_forum_topics()}
     except Exception:
         pass
-    target = str(qbank.config().get("target_group") or "main")
+    cfg = qbank.config()
+    target = str(cfg.get("target_group") or "main")
+    free = await qbank.free_days(db, cfg, today, int(cfg.get("fill_ahead_days") or 7))
     view = publishing_view.build(today=today, messages=messages, bank=bank, copy=copy,
-                                 topic_names=topic_names, target=target)
+                                 topic_names=topic_names, target=target, free=free)
+    own_topics = [{"key": key, "name": topic_names.get(tid) or key}
+                  for key, tid in _question_bank_topics().items()]
     return templates.TemplateResponse(request, name="questions.html", context={
-        "c": copy, "view": view, "target": target,
+        "c": copy, "view": view, "target": target, "own_topics": own_topics,
     })
+
+
+def _question_bank_topics() -> dict[str, int]:
+    """Discussion channels a question can go to (settings.yaml topics.discussions)."""
+    raw = ((_load_settings_file().get("topics") or {}).get("discussions") or {})
+    out = {}
+    for key, tid in raw.items():
+        try:
+            if tid:
+                out[str(key)] = int(tid)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _question_bank_refill_if_low(spares: int, cfg: dict) -> None:
+    if spares < int(cfg.get("min_spares") or 0):
+        flag = Path(__file__).parent.parent / "data" / "question-bank.prepare"
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text("refill")
+
+
+@app.post("/api/question-bank/day")
+async def question_bank_day(request: Request, db: Database = Depends(get_db)):
+    """A free day: take a ready question for it (suggest) or schedule the operator's own (own)."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from bot.utils import question_bank as qbank
+
+    data = await request.json()
+    day = str(data.get("date") or "")
+    action = str(data.get("action") or "")
+    cfg = qbank.config()
+    today = datetime.now(ZoneInfo("Asia/Jerusalem")).date()
+    await qbank.ensure_schema(db)
+    if action == "suggest":
+        row = await qbank.fill_day(db, cfg, day, today)
+        _question_bank_refill_if_low(await qbank.spare_count(db), cfg)
+        if not row:
+            raise HTTPException(status_code=409, detail="no_spare")
+    elif action == "own":
+        row = await qbank.add_own(db, cfg, day, str(data.get("text") or ""), str(data.get("topic") or ""),
+                                  _question_bank_topics(), today)
+        if not row:
+            raise HTTPException(status_code=409, detail="own_empty")
+    else:
+        raise HTTPException(status_code=400, detail="unknown action")
+    return {"ok": True, "id": row["id"]}
 
 
 @app.get("/questions/manifest.webmanifest")
@@ -1880,10 +1932,8 @@ async def question_bank_action(request: Request, db: Database = Depends(get_db))
     result = await qbank.act(db, row_id, action, qbank.config(), text=data.get("text"))
     if not result["ok"]:
         raise HTTPException(status_code=409, detail=result.get("error") or "not applied")
-    if action in {"swap", "whatsapp"} and not result.get("spare") and not result.get("replacement"):
-        # No backup left for this slot: the bot writes fresh spares in the background.
-        flag = Path(__file__).parent.parent / "data" / "question-bank.prepare"
-        flag.write_text("refill")
+    # Few ready questions left: the bot writes fresh spares in the background.
+    _question_bank_refill_if_low(await qbank.spare_count(db), qbank.config())
     return {"ok": True}
 
 

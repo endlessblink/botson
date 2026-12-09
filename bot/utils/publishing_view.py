@@ -64,8 +64,10 @@ def _action(copy: dict, key: str, endpoint: str, action: str, *, primary: bool =
 
 
 def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
-          topic_names: dict[int, str], target: str = "main") -> dict[str, Any]:
-    """messages: scheduled_messages rows from today on; bank: question_bank rows that matter."""
+          topic_names: dict[int, str], target: str = "main",
+          free: list[tuple[str, str]] = ()) -> dict[str, Any]:
+    """messages: scheduled_messages rows from today on; bank: question_bank rows that matter;
+    free: slot days with no Botson question yet (date, time)."""
     by_msg = {int(b["scheduled_msg_id"]): b for b in bank if b.get("scheduled_msg_id")}
     days: dict[str, list[dict]] = {}
     waiting: list[dict] = []
@@ -151,6 +153,19 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
                               _action(copy, "to_botson", "bank", "botson", primary=True),
                               _action(copy, "cancel_botti", "bank", "undo"),
                           ]})
+
+    for iso, slot_time in free:
+        when_day = _day(copy, iso, today)
+        time_s = str(slot_time or "")[:5]
+        item = {"ref": f"d{iso}", "id": 0, "date": iso, "time": time_s, "tone": "empty", "own": True,
+                "kind": _kind(copy, "discussion"), "where": _where(copy, target, None, topic_names),
+                "text": _t(copy, "page_free_text"), "editable": False, "move": False, "hook": "",
+                "state": _t(copy, "page_state_free"),
+                "actions": [
+                    _action(copy, "suggest", "day", "suggest", primary=True),
+                    _action(copy, "own", "day", "own"),
+                ]}
+        days.setdefault(iso, []).append(item)
 
     timeline = []
     for iso in sorted(days):

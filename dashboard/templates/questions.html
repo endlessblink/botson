@@ -27,6 +27,7 @@
     .tone-done .dot { background:#34d399; } .tone-done .state { color:#6ee7b7; }
     .tone-off .dot { background:#71717a; } .tone-off .state { color:#a1a1aa; } .tone-off .txt { text-decoration: line-through; color:#a1a1aa; }
     .tone-bad .dot { background:#f87171; } .tone-bad .state { color:#fca5a5; }
+    .tone-empty .dot { background:transparent; border:2px dashed #71717a; } .tone-empty .state { color:#e4e4e7; } .tone-empty .txt { color:#a1a1aa; }
     dialog { background:transparent; padding:0; margin:0; max-width:none; width:100%; max-height:none; height:100%; }
     dialog::backdrop { background: rgba(0,0,0,.62); }
     dialog[open] .sheet { animation: rise .26s cubic-bezier(.16,1,.3,1); }
@@ -78,6 +79,7 @@
 
   <section class="mt-10" aria-labelledby="timeline-title">
     <h2 id="timeline-title" class="text-[19px] font-semibold">{{ c.page_timeline_title or '' }}</h2>
+    <p class="text-[14px] text-[var(--muted)] mt-1">{{ c.page_fill_hint or '' }}</p>
     {% for day in view.timeline %}
     <h3 class="mt-6 mb-2 text-[15px] font-semibold text-[#d4d4d8]">{{ day.label }}</h3>
     <div class="group">{% for i in day['items'] %}{{ item_row(i, true) }}{% endfor %}</div>
@@ -107,6 +109,19 @@
       <span class="text-[13px] text-[var(--muted)]">{{ c.page_text_label or '' }}</span>
       <textarea id="sheet-edit" class="mt-1 w-full bg-[#0f0f11] border border-[#3f3f46] rounded-xl p-3 text-[17px] leading-relaxed resize-none"></textarea>
     </label>
+    <div id="sheet-own" class="mt-4">
+      <label class="block">
+        <span class="text-[13px] text-[var(--muted)]">{{ c.page_own_label or '' }}</span>
+        <textarea id="sheet-own-text" class="mt-1 w-full bg-[#0f0f11] border border-[#3f3f46] rounded-xl p-3 text-[17px] leading-relaxed resize-none"></textarea>
+      </label>
+      <label class="block mt-2">
+        <span class="text-[13px] text-[var(--muted)]">{{ c.page_own_topic or '' }}</span>
+        <select id="sheet-own-topic" class="mt-1 w-full h-11 bg-[#0f0f11] border border-[#3f3f46] rounded-xl px-3 text-[15px]">
+          <option value=""></option>
+          {% for t in own_topics %}<option value="{{ t.key }}">{{ t.name }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
     <p id="sheet-hook" class="text-[13px] text-[var(--muted)] mt-1.5"></p>
     <div id="sheet-move" class="mt-4">
       <span class="text-[13px] text-[var(--muted)]">{{ c.page_move_label or '' }}</span>
@@ -123,7 +138,7 @@
 
 <script>
 const ITEMS = {{ view['items']|tojson }};
-const COPY = {{ {'save': c.page_do_save_text, 'move': c.page_do_move, 'error': c.page_error, 'no_free_day': c.page_no_free_day, 'blocked': c.page_push_blocked, 'sent': c.page_push_sent}|tojson }};
+const COPY = {{ {'save': c.page_do_save_text, 'move': c.page_do_move, 'error': c.page_error, 'no_free_day': c.page_no_free_day, 'no_spare': c.page_no_spare, 'own_empty': c.page_own_empty, 'blocked': c.page_push_blocked, 'sent': c.page_push_sent}|tojson }};
 const DANGER = new Set(['cancel', 'skip_slot', 'cancel_botti']);
 let current = null;
 
@@ -140,7 +155,7 @@ function openItem(ref) {
   el('sheet-plan').textContent = item.plan || '';
   show('sheet-plan', !!item.plan);
   el('sheet-text').textContent = item.text;
-  show('sheet-text', !item.editable);
+  show('sheet-text', !item.editable && !item.own);
   el('sheet-edit').value = item.text;
   show('sheet-edit-wrap', !!item.editable);
   el('sheet-hook').textContent = item.hook ? '💡 ' + item.hook : '';
@@ -148,6 +163,9 @@ function openItem(ref) {
   el('sheet-date').value = item.date || '';
   el('sheet-time').value = item.time || '';
   show('sheet-move', !!item.move);
+  el('sheet-own-text').value = '';
+  el('sheet-own-topic').value = '';
+  show('sheet-own', !!item.own);
   el('sheet-error').textContent = '';
   const actions = [...item.actions];
   if (item.editable && !isBank(item)) actions.unshift({key: 'save_text', label: COPY.save, endpoint: 'calendar', action: 'save_text', primary: true});
@@ -175,7 +193,10 @@ async function run(a) {
   const text = el('sheet-edit').value;
   try {
     let response;
-    if (a.endpoint === 'bank') {
+    if (a.endpoint === 'day') {
+      const body = {date: current.date, action: a.action, text: el('sheet-own-text').value, topic: el('sheet-own-topic').value};
+      response = await fetch('/api/question-bank/day', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    } else if (a.endpoint === 'bank') {
       const body = {id: current.id, action: a.action};
       if (a.action === 'approve' && current.editable && text.trim() !== current.text.trim()) { body.action = 'edit'; body.text = text; }
       response = await fetch('/api/question-bank/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -189,7 +210,7 @@ async function run(a) {
     }
     if (response.ok) { location.reload(); return; }
     const detail = (await response.json().catch(() => ({}))).detail;
-    el('sheet-error').textContent = detail === 'no_free_day' ? COPY.no_free_day
+    el('sheet-error').textContent = COPY[detail] && ['no_free_day', 'no_spare', 'own_empty'].includes(detail) ? COPY[detail]
       : (typeof detail === 'string' && /[֐-׿]/.test(detail)) ? detail : COPY.error;
   } catch (_) {
     el('sheet-error').textContent = COPY.error;
