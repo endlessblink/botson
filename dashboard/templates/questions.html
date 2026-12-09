@@ -47,7 +47,8 @@
 
 {% macro item_row(i, show_time) %}
   {% set tappable = i.actions or i.editable or i.move %}
-  {% if tappable %}<button type="button" class="row tone-{{ i.tone }}" onclick="openItem('{{ i.ref }}')">{% else %}<div class="row tone-{{ i.tone }}">{% endif %}
+  <div class="tone-{{ i.tone }}" data-ref="{{ i.ref }}">
+  {% if tappable %}<button type="button" class="row" onclick="openItem('{{ i.ref }}')">{% else %}<div class="row">{% endif %}
     {% if show_time %}<span class="text-[15px] font-semibold tabular-nums w-11 flex-none pt-0.5">{{ i.time }}</span>{% endif %}
     <span class="dot" aria-hidden="true"></span>
     <span class="flex-1 min-w-0">
@@ -57,6 +58,15 @@
     </span>
     {% if tappable %}<span class="flex-none self-center text-2xl leading-none text-[#52525b]" aria-hidden="true">‹</span>{% endif %}
   {% if tappable %}</button>{% else %}</div>{% endif %}
+  {% if i.quick %}
+  <div class="quick flex flex-wrap gap-2 pb-3.5 {% if show_time %}ps-[76px]{% else %}ps-[37px]{% endif %} pe-4">
+    {% for a in i.quick %}
+    <button type="button" class="h-9 px-3.5 rounded-lg text-[14px] font-medium {% if a.primary %}bg-emerald-600 hover:bg-emerald-500 text-white{% elif a.key in ['cancel', 'skip_slot', 'cancel_botti'] %}border border-red-400/40 text-red-300 hover:bg-red-500/10{% else %}border border-[#3f3f46] hover:bg-[#1f1f23]{% endif %}"
+            onclick="quick(this, '{{ i.ref }}', {{ loop.index0 }})">{{ a.label }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  </div>
 {% endmacro %}
 
 <main class="max-w-xl mx-auto px-4 pt-6 pb-24">
@@ -186,11 +196,31 @@ function openItem(ref) {
   el('sheet').showModal();
 }
 
+async function quick(button, ref, index) {
+  current = ITEMS[ref];
+  const a = current.quick[index];
+  if (current.own && a.action === 'own') { openItem(ref); return; }
+  const bar = button.parentElement;
+  bar.querySelectorAll('button').forEach(b => b.disabled = true);
+  const error = await send(a, current.text);
+  if (!error) { location.reload(); return; }
+  bar.querySelectorAll('button').forEach(b => b.disabled = false);
+  let line = bar.querySelector('.quick-error');
+  if (!line) { line = document.createElement('p'); line.className = 'quick-error w-full text-[14px] text-red-300'; bar.append(line); }
+  line.textContent = error;
+}
+
 async function run(a) {
   const buttons = el('sheet-actions').querySelectorAll('button');
   buttons.forEach(b => b.disabled = true);
   el('sheet-error').textContent = '';
-  const text = el('sheet-edit').value;
+  const error = await send(a, el('sheet-edit').value);
+  if (!error) { location.reload(); return; }
+  el('sheet-error').textContent = error;
+  buttons.forEach(b => b.disabled = false);
+}
+
+async function send(a, text) {
   try {
     let response;
     if (a.endpoint === 'day') {
@@ -208,14 +238,13 @@ async function run(a) {
         : {status: 'scheduled'};
       response = await fetch('/api/calendar/' + current.id, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     }
-    if (response.ok) { location.reload(); return; }
+    if (response.ok) return '';
     const detail = (await response.json().catch(() => ({}))).detail;
-    el('sheet-error').textContent = COPY[detail] && ['no_free_day', 'no_spare', 'own_empty'].includes(detail) ? COPY[detail]
-      : (typeof detail === 'string' && /[֐-׿]/.test(detail)) ? detail : COPY.error;
+    return COPY[detail] && ['no_free_day', 'no_spare', 'own_empty'].includes(detail) ? COPY[detail]
+      : (typeof detail === 'string' && /[\u0590-\u05FF]/.test(detail)) ? detail : COPY.error;
   } catch (_) {
-    el('sheet-error').textContent = COPY.error;
+    return COPY.error;
   }
-  buttons.forEach(b => b.disabled = false);
 }
 
 function urlKey(base64) {
@@ -254,6 +283,9 @@ async function pushTest(button) {
 }
 
 pushState().catch(() => {});
+const savedY = sessionStorage.getItem('qY');
+if (savedY) { sessionStorage.removeItem('qY'); window.scrollTo(0, +savedY); }
+window.addEventListener('beforeunload', () => sessionStorage.setItem('qY', String(window.scrollY)));
 </script>
 </body>
 </html>

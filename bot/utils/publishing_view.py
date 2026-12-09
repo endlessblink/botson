@@ -167,6 +167,16 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
                 ]}
         days.setdefault(iso, []).append(item)
 
+    # Quick actions sit on the row itself (operator 2026-12-09: "not open every message");
+    # the sheet stays for editing. Short labels, same endpoints as the sheet.
+    quick_keys = ("approve", "swap", "skip_slot", "suggest", "to_botson", "cancel_botti", "cancel", "restore")
+    for group in (waiting, botti, *days.values()):
+        for item in group:
+            if "quick" in item:
+                continue
+            item["quick"] = [{**a, "label": _t(copy, f"page_quick_{a['key']}")}
+                             for a in item.get("actions", []) if a["key"] in quick_keys]
+
     timeline = []
     for iso in sorted(days):
         items = sorted(days[iso], key=lambda i: (i.get("time") or "", i["ref"]))

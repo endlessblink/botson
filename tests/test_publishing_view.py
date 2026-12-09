@@ -16,6 +16,9 @@ COPY = {
     "page_do_cancel": "לבטל", "page_do_restore": "להחזיר", "page_do_reopen": "לערוך",
     "page_do_to_botson": "לבוטסון", "page_do_cancel_botti": "לבטל בוטי", "page_do_publish": "לפרסם",
     "type_names": {"discussion": "דיון", "poll": "סקר", "custom": "הודעה"},
+    "page_quick_approve": "לאשר", "page_quick_swap": "להחליף", "page_quick_skip_slot": "להוריד",
+    "page_quick_cancel": "להוריד", "page_quick_restore": "להחזיר", "page_quick_to_botson": "לבוטסון",
+    "page_quick_cancel_botti": "להוריד",
 }
 TODAY = date(2026, 12, 9)
 
@@ -63,6 +66,14 @@ class PublishingViewTests(unittest.TestCase):
         item = view["items"]["m5"]
         self.assertEqual(item["id"], 9)
         self.assertEqual([(a["endpoint"], a["action"]) for a in item["actions"]], [("bank", "undo"), ("bank", "skip")])
+
+    def test_quick_actions_sit_on_the_row(self):
+        bank = [{"id": 7, "text": "q", "status": "proposed", "slot_date": "2026-12-10", "slot_time": "18:00"}]
+        view = self.build([msg(1, "scheduled"), msg(2, "sent", day="2026-12-09")], bank)
+        self.assertEqual([a["label"] for a in view["waiting"][0]["quick"]], ["לאשר", "להחליף", "להוריד"])
+        self.assertEqual([a["action"] for a in view["waiting"][0]["quick"]], ["approve", "swap", "skip"])
+        self.assertEqual([a["label"] for a in view["items"]["m1"]["quick"]], ["להוריד"])
+        self.assertEqual(view["items"]["m2"]["quick"], [])  # published: information only
 
 
 if __name__ == "__main__":
