@@ -163,7 +163,7 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
 
     # Quick actions sit on the row itself (operator 2026-12-09: "not open every message");
     # the sheet stays for editing. Short labels, same endpoints as the sheet.
-    quick_keys = ("approve", "swap", "skip_slot", "own", "to_botson", "cancel_botti", "cancel", "restore")
+    quick_keys = ("approve", "publish", "swap", "skip_slot", "own", "to_botson", "cancel_botti", "cancel", "restore")
     for group in (waiting, botti, *days.values()):
         for item in group:
             if "quick" in item:

@@ -67,6 +67,10 @@ class PublishingViewTests(unittest.TestCase):
         self.assertEqual(item["id"], 9)
         self.assertEqual([(a["endpoint"], a["action"]) for a in item["actions"]], [("bank", "undo"), ("bank", "skip")])
 
+    def test_a_draft_can_be_approved_from_its_own_screen(self):
+        item = self.build([msg(5, "draft")])["waiting"][0]
+        self.assertEqual([a["key"] for a in item["quick"]], ["publish", "cancel"])
+
     def test_quick_actions_sit_on_the_row(self):
         bank = [{"id": 7, "text": "q", "status": "proposed", "slot_date": "2026-12-10", "slot_time": "18:00"}]
         view = self.build([msg(1, "scheduled"), msg(2, "sent", day="2026-12-09")], bank)

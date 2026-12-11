@@ -1850,8 +1850,8 @@ async def question_bank_manifest():
     copy = load_copy_block("question_bank", default={}) or {}
     return JSONResponse({
         "name": copy.get("page_title") or "Botson", "short_name": "Botson", "start_url": "/questions",
-        "display": "standalone", "dir": "rtl", "lang": "he", "background_color": "#0a0a0a",
-        "theme_color": "#0a0a0a", "icons": [{"src": "/static/favicon.svg", "sizes": "any", "type": "image/svg+xml"}],
+        "display": "standalone", "dir": "rtl", "lang": "he", "background_color": "#ffc72e",
+        "theme_color": "#ffc72e", "icons": [{"src": "/static/favicon.svg", "sizes": "any", "type": "image/svg+xml"}],
     }, media_type="application/manifest+json")
 
 

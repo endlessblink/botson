@@ -3,11 +3,14 @@
 import asyncio
 import json
 import os
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import uvicorn
 
 from bot.database.db import Database
+from bot.utils import question_bank
 
 
 async def _prepare_db(db_path: str) -> None:
@@ -63,8 +66,32 @@ async def _prepare_db(db_path: str) -> None:
             }, ensure_ascii=False),
             status="scheduled",
         )
+        await _seed_questions(db)
     finally:
         await db.close()
+
+
+async def _seed_questions(db: Database) -> None:
+    """The phone page (/questions): two waiting questions, spares to swap in, a post that is set."""
+    await question_bank.ensure_schema(db)
+    today = datetime.now(ZoneInfo("Asia/Jerusalem")).date()
+
+    def day(n: int) -> str:
+        return (today + timedelta(days=n)).isoformat()
+
+    await question_bank.insert_rows(db, "playwright", [
+        {"text": "איזו תלבושת מסרט או מסדרה נשארה לכם בזיכרון?", "category_key": "movies",
+         "slot_date": day(1), "slot_time": "18:00", "status": "proposed"},
+        {"text": "איזה מאכל אתם מכינים רק כשבאים אורחים?", "category_key": "movies",
+         "slot_date": None, "slot_time": None, "status": "backup"},
+        {"text": "איזה שיר קיבל אצלכם חיים חדשים דווקא בהופעה חיה?", "category_key": "movies",
+         "slot_date": day(3), "slot_time": "18:00", "status": "proposed"},
+        {"text": "באיזה משחק נהניתם לבחור בגדים לדמות?", "category_key": "movies",
+         "slot_date": None, "slot_time": None, "status": "whatsapp"},
+    ], {"movies": 54})
+    await db.create_scheduled_message(
+        text="בוקר טוב! איך נפתח השבוע אצלכם?", message_type="morning", channel_topic_id=4037,
+        target_group="main", scheduled_date=day(2), scheduled_time="08:30", status="scheduled")
 
 
 if __name__ == "__main__":
