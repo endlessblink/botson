@@ -5,7 +5,7 @@ Noam 2026-12-11: "מישהו אבל השאיר, כאילו הגיש הצעה ל�
 
 import asyncio
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -23,6 +23,7 @@ from tests.test_member_events import FORM, env, req, run, submit, whatsapp_link 
 
 ROOT = Path(__file__).parent.parent
 TODAY = date(2098, 12, 31)
+NOW = datetime(2098, 12, 31, 12, 0)
 
 
 async def submitted(db, form=None):
@@ -79,8 +80,35 @@ def test_a_trusted_members_published_event_sends_no_waiting_notification(tmp_pat
 def test_requests_whose_day_passed_are_left_out(tmp_path):
     async def body(db):
         row, _ = await submitted(db)
-        assert [r["id"] for r in (await phone_events.build(db, TODAY))["requests"]] == [row["id"]]
-        assert (await phone_events.build(db, date(2099, 1, 2)))["requests"] == []
+        assert [r["id"] for r in (await phone_events.build(db, NOW))["requests"]] == [row["id"]]
+        assert (await phone_events.build(db, datetime(2099, 1, 2)))["requests"] == []
+
+    run(tmp_path, body)
+
+
+def test_an_event_leaves_the_published_list_when_its_hour_comes(tmp_path):
+    """Noam 2026-12-11 at 16:25, about that day's 10:00 event: "הזה של היום כבר קרה לפי השעה"."""
+    async def body(db):
+        event_id = await published(db)  # 2099-01-01 20:00
+
+        async def shown(hour, minute=0):
+            return [e["id"] for e in (await phone_events.build(db, datetime(2099, 1, 1, hour, minute)))["published"]]
+
+        assert await shown(19, 59) == [event_id]
+        assert await shown(20) == [] and await shown(23, 59) == []
+        await db.update_event(event_id, event_time="")  # no hour known: it stays for its whole day
+        assert await shown(23, 59) == [event_id]
+
+    run(tmp_path, body)
+
+
+def test_a_request_leaves_the_waiting_list_when_its_hour_comes(tmp_path):
+    async def body(db):
+        row, _ = await submitted(db)
+        start = datetime.fromisoformat(f"{row['event_date']}T{row['event_time']}")
+        before = await phone_events.build(db, start - timedelta(minutes=1))
+        assert [r["id"] for r in before["requests"]] == [row["id"]]
+        assert (await phone_events.build(db, start))["requests"] == []
 
     run(tmp_path, body)
 
@@ -115,7 +143,7 @@ def test_cancelling_a_published_event(tmp_path, tell):
         await db.upsert_verified_forum_topic(341, "עדכונים", "welcome", "test")
         event_id = await published(db, topic_id=341)
         await db.update_event_rsvp(event_id, 5, "yes")
-        shown = (await phone_events.build(db, TODAY))["published"]
+        shown = (await phone_events.build(db, NOW))["published"]
         assert [(e["id"], e["yes"], e["maybe"], e["day"]) for e in shown] == [(event_id, 1, 0, load_copy("phone_events", "tomorrow"))]
 
         bot = MagicMock(send_message=AsyncMock(), edit_message_reply_markup=AsyncMock())
@@ -124,7 +152,7 @@ def test_cancelling_a_published_event(tmp_path, tell):
             answer = await dash.cancel_published_event(event_id, req({"tell": tell}, session=True), db)
             again = await dash.cancel_published_event(event_id, req({"tell": tell}, session=True), db)
         assert answer["status"] == "ok" and again == {"status": "not_found"}
-        assert (await phone_events.build(db, TODAY))["published"] == []
+        assert (await phone_events.build(db, NOW))["published"] == []
         bot.edit_message_reply_markup.assert_awaited_once()
         assert pins.await_count == 2
         assert bot.send_message.await_count == wa.await_count == (1 if tell else 0)

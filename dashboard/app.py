@@ -1791,7 +1791,7 @@ async def question_bank_page(request: Request, db: Database = Depends(get_db)):
                                  topic_names=topic_names, target=target, free=free)
     from bot.utils import phone_events
     try:
-        event_view = await phone_events.build(db, today)
+        event_view = await phone_events.build(db, datetime.now(ZoneInfo("Asia/Jerusalem")))
     except Exception:  # the questions must open even when the events list is broken
         logger.exception("[phone_events] could not build the events screen")
         event_view = {"requests": [], "published": []}

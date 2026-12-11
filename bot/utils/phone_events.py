@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from .copy import load_copy
 
@@ -33,14 +33,24 @@ def day_label(iso: str | None, today: date) -> str:
     return f"{name} {day.day}.{day.month}".strip()
 
 
-async def build(db, today: date) -> dict:
-    """{'requests': [...], 'published': [...]}, soonest first. Requests whose date passed are
-    left out: there is nothing left to publish."""
+def started(item: dict, now: datetime) -> bool:
+    """Its hour has come. With no hour known, it counts as ahead until its day is over."""
+    day = str(item.get("event_date") or "")
+    hour = str(item.get("event_time") or "").zfill(5)
+    if day != now.date().isoformat():
+        return day < now.date().isoformat()
+    return len(hour) == 5 and hour[2] == ":" and hour <= now.strftime("%H:%M")
+
+
+async def build(db, now: datetime) -> dict:
+    """{'requests': [...], 'published': [...]}, soonest first, as of `now` (Israel time).
+    Whatever already started is left out: nothing to publish or cancel any more."""
     from .event_place import ONLINE, normalize, place_label
 
+    today = now.date()
     requests = []
     for r in await db.list_event_requests(status="submitted"):
-        if str(r.get("event_date") or "") < today.isoformat():
+        if started(r, now):
             continue
         place = normalize({"place_type": r.get("place_type"), "online_link": r.get("online_link"),
                            "location": r.get("location")})
@@ -56,7 +66,7 @@ async def build(db, today: date) -> dict:
 
     published = []
     for e in await db.get_published_events(int(os.getenv("GROUP_ID", "0") or 0)):
-        if str(e.get("event_date") or "") < today.isoformat():
+        if started(e, now):
             continue
         telegram = await db.get_event_voters(e["id"])
         whatsapp = await db.get_event_whatsapp_counts(e["id"])
