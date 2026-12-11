@@ -1,0 +1,24 @@
+{# Members' event requests as decision cards, first in the waiting deck of questions.html.
+   Copy: config/copy/phone_events.yaml. Data: bot/utils/phone_events.py. #}
+{% for r in event_view.requests %}
+<article class="card ev-card" data-ref="{{ r.ref }}" {% if not loop.first %}hidden{% endif %}>
+  <div class="bar"><a href="#home">{{ icon('back') }}{{ c.page_home or '' }}</a>
+    {% if waiting_total > 1 %}<button type="button" class="next" onclick="nextCard()" aria-label="{{ c.page_next or '' }}">{{ (c.page_deck_count or '') | replace('{n}', loop.index) | replace('{total}', waiting_total) }}{{ icon('back') }}</button>{% endif %}</div>
+  <p class="meta">{{ ev.request_kind }}{% if r.by %} · {{ ev.by | replace('{name}', r.by) }}{% endif %}<br>{{ r.day }}, {{ r.event_time }}{% if r.where %} · {{ r.where }}{% endif %}</p>
+  <h2 class="k big {% if r.title | length > 24 %}m{% endif %}">{{ r.title }}</h2>
+  {% if r.cover %}<img class="ev-cover" src="{{ r.cover }}" alt="">{% endif %}
+  <div class="ev-body">
+    {% if r.organizer %}<p>{{ ev.organizer | replace('{name}', r.organizer) }}</p>{% endif %}
+    {% if r.description %}<p class="ev-text">{{ r.description }}</p>{% endif %}
+    {% if r.link %}<a class="do" href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ ev.link }}</a>{% endif %}
+  </div>
+  <div class="acts">
+    <p class="err" role="alert" hidden></p>
+    <div class="pair">
+      <button type="button" data-sure="{{ ev.do_reject_sure }}" onclick="evDecide(this, {{ r.id }}, 'reject')">{{ icon('x') }}<span>{{ ev.do_reject }}</span></button>
+      <button type="button" onclick="evEdit({{ r.id }})">{{ icon('pen') }}<span>{{ ev.do_edit }}</span></button>
+    </div>
+    <button type="button" class="main" data-sure="{{ ev.do_approve_sure }}" onclick="evDecide(this, {{ r.id }}, 'approve')">{{ icon('check', 28) }}<span>{{ ev.do_approve }}</span></button>
+  </div>
+</article>
+{% endfor %}

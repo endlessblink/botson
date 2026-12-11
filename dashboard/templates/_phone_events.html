@@ -1,0 +1,149 @@
+{# The events screen (#events) of questions.html: requests that wait, and published events with
+   sign-up counts and cancelling. Copy: config/copy/phone_events.yaml. #}
+<style>
+  .ev-cover { display:block; width:100%; max-height:46vh; object-fit:contain; background:var(--ink); }
+  .ev-body { padding:18px 22px 24px; display:grid; gap:10px; justify-items:start; }
+  .ev-text { font-weight:400; white-space:pre-line; overflow-wrap:anywhere; }
+  .ev-h { padding:22px 22px 8px; font-size:40px; }
+  .ev-ink { color:var(--ink); }
+  #s-events details.day > summary, #s-events .it { border-color:#ffffff59; }
+  #s-events details.day { border-top:2px solid #ffffff59; }
+  a.day { display:grid; grid-template-columns:72px 1fr auto; gap:14px; align-items:center; min-height:104px; padding:14px 22px; }
+  a.day svg { transform:scaleX(-1); }
+  a.day + a.day { border-top:2px solid #17140f33; }
+  .ev-err { margin-top:12px; color:#a3230a; }
+</style>
+<section class="screen bg-events" id="s-events" data-theme="#2f5bea" hidden>
+  {{ bar(ev.title) }}
+  {% if event_view.requests %}
+  <h2 class="k ev-h">{{ ev.waiting_title }}</h2>
+  {% for r in event_view.requests %}
+  <a class="day d-wait ev-ink" href="#waiting/{{ r.ref }}"><span class="k num">{{ r.event_date[8:] | int }}</span>
+    <span><small>{{ r.day }}, {{ r.event_time }}</small><span class="t">{{ r.title }}</span><small>{{ ev.open_request }}</small></span>{{ icon('back') }}</a>
+  {% endfor %}
+  {% endif %}
+  <h2 class="k ev-h">{{ ev.published_title }}</h2>
+  {% for e in event_view.published %}
+  <details class="day" data-day="e{{ e.id }}">
+    <summary><span class="k num">{{ e.num }}</span>
+      <span><small>{{ e.day }}{% if e.time %}, {{ e.time }}{% endif %}</small><span class="t">{{ e.title }}</span>
+        <small>{% if e.yes or e.maybe %}{{ ev.counts | replace('{yes}', e.yes) | replace('{maybe}', e.maybe) }}{% else %}{{ ev.counts_none }}{% endif %}</small></span>
+      {{ icon('down') }}</summary>
+    <div class="it">{% if e.where %}<p class="txt">{{ e.where }}</p>{% endif %}
+      <button type="button" class="do" onclick="evCancelAsk({{ e.id }})">{{ ev.do_cancel }}</button></div>
+  </details>
+  {% else %}<p class="ev-body">{{ ev.published_empty }}</p>{% endfor %}
+</section>
+
+<dialog id="ev-edit" aria-labelledby="ev-edit-title" onclick="if (event.target === this) this.close()">
+  <form class="sheet" onsubmit="evSave(event)" novalidate>
+    <header><h2 id="ev-edit-title" class="state">{{ ev.edit_title }}</h2>
+      <button type="button" aria-label="{{ ev.close }}" onclick="el('ev-edit').close()">{{ icon('x', 26) }}</button></header>
+    <label class="field">{{ ev.f_title }}<input name="title"></label>
+    <div class="two"><label class="field">{{ ev.f_date }}<input name="event_date" type="date"></label>
+      <label class="field">{{ ev.f_time }}<input name="event_time" type="time"></label></div>
+    <label class="field">{{ ev.f_location }}<input name="location"></label>
+    <label class="field">{{ ev.f_online_link }}<input name="online_link" type="url" dir="ltr"></label>
+    <label class="field">{{ ev.f_organizer }}<input name="organizer"></label>
+    <label class="field">{{ ev.f_description }}<textarea name="description"></textarea></label>
+    <label class="field">{{ ev.f_link }}<input name="link" type="url" dir="ltr"></label>
+    <p class="ev-err" role="alert"></p>
+    <button class="dark">{{ ev.save }}</button>
+  </form>
+</dialog>
+
+<dialog id="ev-cancel" aria-labelledby="ev-cancel-title" onclick="if (event.target === this) this.close()">
+  <div class="sheet">
+    <header><h2 id="ev-cancel-title" class="state">{{ ev.cancel_title }}</h2>
+      <button type="button" aria-label="{{ ev.close }}" onclick="el('ev-cancel').close()">{{ icon('x', 26) }}</button></header>
+    <p id="ev-cancel-name" style="margin-top:12px"></p>
+    <p style="font-weight:400">{{ ev.cancel_help }}</p>
+    <p class="ev-err" role="alert"></p>
+    <button type="button" class="dark" onclick="evCancel(this, true)">{{ ev.cancel_tell }}</button>
+    <button type="button" class="plain" onclick="evCancel(this, false)">{{ ev.cancel_quiet }}</button>
+  </div>
+</dialog>
+
+<script>
+const EV = {{ event_view|tojson }};
+const EV_COPY = {{ ev|tojson }};
+let evId = 0;
+
+async function evPost(path, body) {
+  const response = await fetch('/api/events/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const data = await response.json().catch(() => ({}));
+  return {ok: response.ok, ...data};
+}
+function evDone(text, hash) {
+  sessionStorage.setItem('qDone', JSON.stringify({text, undo: 0}));
+  if (hash) history.replaceState(null, '', hash);
+  location.reload();
+}
+// Both decisions reach people, so each takes a second tap on the same button.
+async function evDecide(button, id, decision) {
+  const label = button.querySelector('span');
+  if (!button.dataset.armed) {
+    const before = label.textContent;
+    button.dataset.armed = '1';
+    label.textContent = button.dataset.sure;
+    setTimeout(() => { if (!button.disabled) { delete button.dataset.armed; label.textContent = before; } }, 5000);
+    return;
+  }
+  const box = button.closest('.acts');
+  const buttons = box.querySelectorAll('button');
+  buttons.forEach(b => { b.disabled = true; });
+  let result = {};
+  try { result = await evPost('requests/' + id + '/' + decision, {}); } catch (_) {}
+  const text = result.status === 'already_decided' ? EV_COPY.already
+    : result.status === 'partial' ? EV_COPY.done_partial
+    : result.status === 'ok' ? EV_COPY['done_' + decision] : '';
+  if (text) { evDone(text, '#waiting'); return; }
+  // A publish that broke may have gone out already: no second try from here.
+  const line = box.querySelector('.err');
+  line.textContent = decision === 'approve' ? EV_COPY.failed : EV_COPY.error;
+  line.hidden = false;
+  if (decision !== 'approve') buttons.forEach(b => { b.disabled = false; });
+}
+
+function evEdit(id) {
+  const item = EV.requests.find(x => x.id === id);
+  const form = el('ev-edit').querySelector('form');
+  evId = id;
+  for (const field of form.elements) if (field.name) field.value = item[field.name] || '';
+  form.elements.location.closest('label').hidden = item.online;
+  form.elements.online_link.closest('label').hidden = !item.online;
+  form.querySelector('.ev-err').textContent = '';
+  el('ev-edit').showModal();
+}
+async function evSave(event) {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector('.dark');
+  button.disabled = true;
+  let result = {};
+  try { result = await evPost('requests/' + evId + '/edit', Object.fromEntries(new FormData(form))); } catch (_) {}
+  if (result.status === 'ok') { evDone(EV_COPY.done_edit, '#waiting/r' + evId); return; }
+  if (result.status === 'already_decided') { evDone(EV_COPY.already, '#waiting'); return; }
+  form.querySelector('.ev-err').textContent = Object.values(result.errors || {}).filter(Boolean).join(' ') || EV_COPY.error;
+  button.disabled = false;
+}
+
+function evCancelAsk(id) {
+  evId = id;
+  const item = EV.published.find(x => x.id === id);
+  el('ev-cancel-name').textContent = item.title + ', ' + item.day;
+  el('ev-cancel').querySelector('.ev-err').textContent = '';
+  el('ev-cancel').showModal();
+}
+async function evCancel(button, tell) {
+  const buttons = el('ev-cancel').querySelectorAll('.dark, .plain');
+  buttons.forEach(b => { b.disabled = true; });
+  let result = {};
+  try { result = await evPost(evId + '/cancel', {tell}); } catch (_) {}
+  if (result.status === 'not_found') { evDone(EV_COPY.done_cancel_quiet); return; }
+  if (result.status === 'partial') { evDone(EV_COPY.done_cancel_partial); return; }
+  if (result.status === 'ok') { evDone(tell ? EV_COPY.done_cancel_tell : EV_COPY.done_cancel_quiet); return; }
+  el('ev-cancel').querySelector('.ev-err').textContent = EV_COPY.error;
+  buttons.forEach(b => { b.disabled = false; });
+}
+</script>

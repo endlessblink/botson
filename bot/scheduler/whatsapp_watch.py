@@ -37,6 +37,16 @@ async def _dm_admins(bot, text: str) -> None:
             logger.error("whatsapp_watch: could not DM admin %s: %s", admin_id, exc)
 
 
+async def _push(context, title_key: str, body_key: str) -> None:
+    """The same news as a phone notification (one slot on the phone, so "back" replaces "down")."""
+    from ..utils import web_push
+
+    db = (getattr(context, "bot_data", None) or {}).get("db")
+    if db is not None:
+        await web_push.notify(db, load_copy("phone_events", title_key), load_copy("phone_events", body_key),
+                              "/questions#more")
+
+
 async def check_whatsapp_session(context: ContextTypes.DEFAULT_TYPE) -> None:
     cfg = watch_cfg()
     if not cfg.get("enabled"):
@@ -53,6 +63,7 @@ async def check_whatsapp_session(context: ContextTypes.DEFAULT_TYPE) -> None:
         if _state["alerted_at"]:
             minutes = max(1, int((time.time() - _state["down_since"]) / 60))
             await _dm_admins(context.bot, load_copy("whatsapp_watch", "recovered", minutes=minutes))
+            await _push(context, "push_botti_back_title", "push_botti_back")
         _state.update(bad=0, alerted_at=0.0, restarted=False, down_since=0.0)
         return
 
@@ -76,3 +87,4 @@ async def check_whatsapp_session(context: ContextTypes.DEFAULT_TYPE) -> None:
     _state["alerted_at"] = time.time()
     key = "down_scan" if status == "SCAN_QR_CODE" else "down"
     await _dm_admins(context.bot, load_copy("whatsapp_watch", key, status=status, url=connect_url()))
+    await _push(context, "push_botti_title", "push_botti_down")
