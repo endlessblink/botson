@@ -19,7 +19,7 @@ function triviaShow(t) {
   triviaDate = t.gameDate || '';
   el('trivia').hidden = false;
   el('trivia-state').textContent = ({pending: EV_COPY.trivia_pending, approved: (EV_COPY.trivia_approved || '').replace('{when}', t.when || ''),
-    cancelled: EV_COPY.trivia_cancelled, none: EV_COPY.trivia_none})[t.status] || EV_COPY.trivia_unavailable;
+    cancelled: EV_COPY.trivia_cancelled, none: EV_COPY.trivia_none, failed: EV_COPY.trivia_failed, expired: EV_COPY.trivia_expired})[t.status] || EV_COPY.trivia_unavailable;
   el('trivia-yes').hidden = t.status !== 'pending';
   el('trivia-no').hidden = !asked;
   el('trivia-no').textContent = t.status === 'approved' ? EV_COPY.trivia_revoke : EV_COPY.trivia_cancel;
