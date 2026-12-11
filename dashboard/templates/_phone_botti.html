@@ -7,9 +7,10 @@
 </div>
 <div class="block" id="pins" hidden><h2 class="k">{{ ev.pins_title }}</h2>
   <p id="pins-state" role="status"></p>
-  <div id="pins-code" hidden>
-    <ol style="padding-inline-start:22px">{% for step in ev.pins_steps or [] %}<li style="margin-top:10px">{{ step }}</li>{% endfor %}</ol>
-    <p id="pins-digits" dir="ltr" style="text-align:right;font-size:40px;font-weight:800;letter-spacing:.06em;margin-block:14px;user-select:all"></p>
+  <ol id="pins-steps" style="padding-inline-start:22px" hidden>{% for step in ev.pins_steps or [] %}<li style="margin-top:10px">{{ step }}</li>{% endfor %}</ol>
+  <div id="pins-code" style="margin-top:18px" hidden>
+    <p>{{ ev.pins_your_code }}</p>
+    <p id="pins-digits" dir="ltr" style="text-align:right;font-size:40px;font-weight:800;letter-spacing:.06em;margin-block:4px 14px;user-select:all"></p>
   </div>
   <p id="pins-err" class="ev-err" role="alert"></p>
   <button type="button" id="pins-get" class="dark" onclick="pinsCode()" hidden>{{ ev.pins_get }}</button>
@@ -62,7 +63,7 @@ function pinsShow(status, justLinked) {
   const ok = status === 'WORKING', down = status === 'UNREACHABLE';
   el('pins').hidden = !status || status === 'OFF';
   el('pins-state').textContent = ok ? (justLinked ? EV_COPY.pins_linked : EV_COPY.pins_ok) : down ? EV_COPY.pins_down : EV_COPY.pins_link;
-  el('pins-get').hidden = ok || down;
+  el('pins-get').hidden = el('pins-steps').hidden = ok || down;
   if (ok) { el('pins-code').hidden = true; clearInterval(pinsTimer); }
   return !ok && !el('pins').hidden;
 }

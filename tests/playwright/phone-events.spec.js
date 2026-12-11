@@ -119,13 +119,17 @@ test('linking the pin connection: the home screen says so, a code appears, and i
   await page.reload();
   await expect(page.locator('#more-sub')).toHaveText('נעיצת האירועים בוואטסאפ מחכה לחיבור');
   await page.goto('/questions#more');
+  // Noam 2026-12-11: "לא הבנתי איזה קוד ואיפה אני כותב אותו": the steps come before the code is asked for.
+  await expect(page.locator('#pins-steps li')).toHaveCount(4);
+  await expect(page.locator('#pins-steps')).toBeVisible();
+  await expect(page.locator('#pins-state')).toContainText('בטלפון של בוטי');
   await page.locator('#pins-get').click();
   await expect(page.locator('#pins-digits')).toHaveText('ABCD-1234');
-  await expect(page.locator('#pins-code li')).toHaveCount(3);
   expect(await sideways(page)).toBe(false);
   if (process.env.SHOTS) await page.locator('#pins').screenshot({ path: `${process.env.SHOTS}/pins.png` });
   pins = 'WORKING';
   await expect(page.locator('#pins-state')).toContainText('החיבור הצליח', { timeout: 10000 });
   await expect(page.locator('#pins-code')).toBeHidden();
+  await expect(page.locator('#pins-steps')).toBeHidden();
   await expect(page.locator('#pins-get')).toBeHidden();
 });
