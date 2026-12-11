@@ -8,7 +8,8 @@
   .ev-ink { color:var(--ink); }
   #s-events details.day > summary, #s-events .it { border-color:#ffffff59; }
   #s-events details.day { border-top:2px solid #ffffff59; }
-  a.day { display:grid; grid-template-columns:72px 1fr auto; gap:14px; align-items:center; min-height:104px; padding:14px 22px; }
+  #s-events .day > summary, a.day { align-items:start; } /* titles line up at the top (operator 2026-12-11) */
+  a.day { display:grid; grid-template-columns:72px 1fr auto; gap:14px; min-height:104px; padding:14px 22px; }
   a.day svg { transform:scaleX(-1); }
   a.day + a.day { border-top:2px solid #17140f33; }
   .ev-err { margin-top:12px; color:#a3230a; }
