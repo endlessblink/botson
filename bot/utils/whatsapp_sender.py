@@ -95,21 +95,30 @@ async def pin_link_status() -> str:
     return str((await _pin_call("GET", f"sessions/{session}")).get("status") or "UNKNOWN")
 
 
+async def _pin_settled(want: str = "") -> str:
+    """The pin connection's state once it is `want`, or once it is no longer starting; at most 20 seconds."""
+    status = await pin_link_status()
+    for _ in range(10):
+        if status == want or (not want and status != "STARTING"):
+            break
+        await asyncio.sleep(2)
+        status = await pin_link_status()
+    return status
+
+
 async def pin_link_code() -> str | None:
     """A fresh code that links the pin connection to Botty's WhatsApp account (typed on Botty's
     phone). None when it is already linked, or not ready to give one."""
-    status = await pin_link_status()
-    if status in ("OFF", "WORKING"):
+    status = await _pin_settled()  # a linked connection that is just starting must not be reset
+    if status in ("OFF", "WORKING", "STARTING"):
         return None
     _, _, session = _config()
-    if status != "SCAN_QR_CODE":  # it stops by itself when nobody links it for a while
+    if status != "SCAN_QR_CODE":
+        # It stops when nobody links it for a while, and a code that expired unused leaves a half
+        # login behind that blocks every later code: clear it, then start again.
+        await _pin_call("POST", f"sessions/{session}/logout")
         await _pin_call("POST", f"sessions/{session}/restart")
-        for _ in range(10):
-            await asyncio.sleep(2)
-            status = await pin_link_status()
-            if status == "SCAN_QR_CODE":
-                break
-        else:
+        if await _pin_settled("SCAN_QR_CODE") != "SCAN_QR_CODE":
             return None
     me = str(((await session_info()).get("me") or {}).get("id") or "")
     phone = re.split(r"[:@]", me)[0]

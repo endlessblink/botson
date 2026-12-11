@@ -37,7 +37,7 @@ class TwoConnections:
             if path == "/api/sessions/default":
                 return answer(200, {"status": "WORKING", "me": {"id": "972500000000@c.us"}})
             return answer(501, {"message": "not implemented by 'GOWS' engine"})
-        if path.endswith("/restart"):
+        if path.endswith(("/restart", "/logout")):
             return answer(201, {"status": "STARTING"})
         if path.endswith("/auth/request-code"):
             return answer(201, {"code": "ABCD-1234"})
@@ -90,10 +90,18 @@ def test_the_link_code_is_asked_for_bottys_own_number(two):
     assert two.calls[-1] == ("pins.test", "POST", "/api/default/auth/request-code")
 
 
-def test_a_connection_that_gave_up_waiting_is_restarted_first(two):
+def test_after_a_code_expired_unused_the_old_attempt_is_cleared_first(two):
+    """Seen live 2026-12-11: without the logout, every code after the first expired one failed."""
     two.states = ["FAILED", "STARTING", "SCAN_QR_CODE"]
     assert asyncio.run(ws.pin_link_code()) == "ABCD-1234"
-    assert ("pins.test", "POST", "/api/sessions/default/restart") in two.calls
+    assert [p.rsplit("/", 1)[1] for h, m, p in two.calls if h == "pins.test" and m == "POST"] == [
+        "logout", "restart", "request-code"]
+
+
+def test_a_linked_connection_that_is_starting_is_never_reset(two):
+    two.states = ["STARTING", "STARTING", "WORKING"]
+    assert asyncio.run(ws.pin_link_code()) is None
+    assert not any(m == "POST" for _, m, _ in two.calls)
 
 
 def test_no_code_once_linked_or_signed_out(two):
