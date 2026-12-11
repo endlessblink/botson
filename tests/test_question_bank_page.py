@@ -74,6 +74,19 @@ class QuestionBankPageTests(unittest.TestCase):
         self.assertEqual(client.get("/questions/manifest.webmanifest").json()["start_url"], "/questions")
         client.__exit__(None, None, None)
 
+    def test_android_app_opens_this_site(self):
+        """Noam 2026-12-11: the app opened example.com. The launcher library reads its address as
+        text (android:value); given android:resource it finds none and opens example.com."""
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+
+        ns = "{http://schemas.android.com/apk/res/android}"
+        manifest = Path(__file__).parent.parent / "android/app/src/main/AndroidManifest.xml"
+        [url] = [m for m in ET.parse(manifest).iter("meta-data")
+                 if m.get(ns + "name") == "android.support.customtabs.trusted.DEFAULT_URL"]
+        self.assertEqual(url.get(ns + "value"), "@string/site_url")
+        self.assertIsNone(url.get(ns + "resource"))
+
     def test_android_app_is_trusted_and_downloadable(self):
         android = {"package": "com.noam.botson", "sha256": "AA:BB"}
         with TestClient(dashboard_app.app) as anon:
