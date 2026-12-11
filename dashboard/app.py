@@ -70,6 +70,7 @@ from bot.utils.prefs_store import record_removed_bullets, runtime_prefs_path
 from bot.scheduler.dispatch_owner import CRON_OWNED_TYPES
 from bot.scheduler.game_contracts import EXECUTABLE_GAME_TYPES
 from bot.utils.redaction import redact_sensitive
+from bot.utils import phone_admin
 from bot.utils.copy import load_copy_block
 from dashboard.trivia_admin import TriviaVerificationError, build_round_trigger_payload, review_trivia_questions, save_and_verify_trivia_questions
 from dashboard.verified_topics import (
@@ -1790,11 +1791,52 @@ async def question_bank_page(request: Request, db: Database = Depends(get_db)):
                                  topic_names=topic_names, target=target, free=free)
     own_topics = [{"key": key, "name": topic_names.get(tid) or key}
                   for key, tid in _question_bank_topics().items()]
+    phone_copy = load_copy_block("phone", default={}) or {}
+    settings = _load_settings_file()
+    phone = phone_admin.build(
+        settings=settings, copy=phone_copy, routings=await db.list_handler_routings(),
+        topics=await db.get_verified_forum_topics(), messages=messages, today=today,
+        stock={"trivia_round": len((load_yaml("trivia.yaml") or {}).get("questions") or []),
+               "emoji_puzzle": len(await db.list_emoji_puzzles(enabled_only=True))},
+    )
+    for game in phone["games"]:
+        if game["next"]:
+            row = game["next"]
+            game["next"] = {"day": publishing_view._day(copy, row["scheduled_date"], today),
+                            "time": str(row["scheduled_time"])[:5], "target_group": row["target_group"],
+                            "at": f"{row['scheduled_date']} {row['scheduled_time']}"}
     return templates.TemplateResponse(request, name="questions.html", context={
         "c": copy, "view": view, "target": target, "own_topics": own_topics,
         "more_default": int(cfg.get("requested_default") or 5), "more_max": int(cfg.get("max_requested") or 15),
         "refresh_after_s": int(cfg.get("refresh_after_s") or 60),
+        "p": phone_copy, "phone": phone,
+        "trivia_defaults": (settings.get("trivia") or {}).get("populate_defaults") or {},
     })
+
+
+async def _phone_change(request: Request, change) -> dict:
+    """One change from the phone's settings or games screen, merged into settings.yaml."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    try:
+        settings = change(_load_settings_file(), await request.json())
+    except (ValueError, KeyError, AttributeError):
+        raise HTTPException(status_code=400, detail="unknown setting")
+    _save_settings_file(settings)
+    return {"status": "ok", "bot_reloaded": _signal_bot_reload()}
+
+
+@app.post("/api/phone/feature")
+async def phone_feature(request: Request):
+    allowed = set((load_copy_block("phone", default={}) or {}).get("features") or {}) | set(phone_admin.GAME_SWITCH.values())
+    return await _phone_change(
+        request, lambda settings, data: phone_admin.set_feature(settings, data["key"], data["state"], allowed))
+
+
+@app.post("/api/phone/points")
+async def phone_points(request: Request):
+    allowed = set((load_copy_block("phone", default={}) or {}).get("points") or {})
+    return await _phone_change(request, lambda settings, data: phone_admin.set_points(settings, data, allowed))
 
 
 def _question_bank_topics() -> dict[str, int]:
@@ -7344,7 +7386,8 @@ async def update_gamification(request: Request):
     with open(settings_path, "r", encoding="utf-8") as f:
         settings = yaml.safe_load(f)
 
-    settings["gamification"] = data
+    # Merged: this form does not show every key, and replacing dropped the ones it does not know.
+    settings["gamification"] = {**(settings.get("gamification") or {}), **data}
 
     with open(settings_path, "w", encoding="utf-8") as f:
         yaml.dump(settings, f, allow_unicode=True, default_flow_style=False)
@@ -7363,7 +7406,8 @@ async def update_features(request: Request):
     with open(settings_path, "r", encoding="utf-8") as f:
         settings = yaml.safe_load(f)
 
-    settings["features"] = data
+    # Merged: replacing switched off the games and every other feature this form does not show.
+    settings["features"] = {**(settings.get("features") or {}), **data}
 
     with open(settings_path, "w", encoding="utf-8") as f:
         yaml.dump(settings, f, allow_unicode=True, default_flow_style=False)

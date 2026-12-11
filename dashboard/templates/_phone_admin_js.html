@@ -1,0 +1,98 @@
+<script>
+const PHONE = {{ {'error': p.error, 'saved': p.saved, 'soon': p.games_soon, 'clash': p.games_clash, 'planned': p.games_planned, 'none': p.quiet_none, 'remove': p.quiet_remove, 'trivia': trivia_defaults}|tojson }};
+let quiet = {{ phone.quiet|tojson }};
+
+let toastTimer = 0;
+function say(text) {
+  const [line, undo] = el('toast').children;
+  line.textContent = text;
+  undo.hidden = true;
+  el('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el('toast').hidden = true; }, 3500);
+}
+async function post(url, body) {
+  try {
+    const response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (response.ok) return {ok: true};
+    return {ok: false, detail: (await response.json().catch(() => ({}))).detail};
+  } catch (_) { return {ok: false}; }
+}
+
+async function saveState(input) {
+  const group = input.closest('.seg');
+  const result = await post('/api/phone/feature', {key: group.dataset.key, state: input.value});
+  if (result.ok) {
+    group.dataset.was = input.value;
+    say(PHONE.saved + ': ' + input.closest('fieldset.row').querySelector('legend').textContent + ', ' + input.nextElementSibling.textContent);
+    return;
+  }
+  group.querySelector(`input[value="${group.dataset.was}"]`).checked = true;
+  say(PHONE.error);
+}
+async function saveChannel(select) {
+  const result = await post('/api/handler-routing/save', {handler: select.dataset.channel,
+    play_topic_id: select.value ? +select.value : null, teaser_topic_ids: JSON.parse(select.dataset.teasers)});
+  if (result.ok) select.dataset.was = select.value; else select.value = select.dataset.was;
+  say(result.ok ? PHONE.saved : PHONE.error);
+}
+async function savePoints(event) {
+  event.preventDefault();
+  const values = {};
+  for (const input of event.target.querySelectorAll('input')) values[input.name] = +input.value;
+  say((await post('/api/phone/points', values)).ok ? PHONE.saved : PHONE.error);
+}
+
+function drawQuiet() {
+  const box = el('quiet-list');
+  box.replaceChildren();
+  const coming = quiet.filter(q => q.date >= '{{ phone.quiet_from }}');
+  if (!coming.length) { const none = document.createElement('p'); none.textContent = PHONE.none; box.append(none); }
+  for (const q of coming) {
+    const row = document.createElement('div');
+    row.className = 'row num-row';
+    const label = document.createElement('span');
+    label.textContent = q.date.split('-').reverse().map(Number).join('.') + ' · ' + q.name;
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.className = 'do'; remove.textContent = PHONE.remove;
+    remove.onclick = () => saveQuiet(quiet.filter(x => x !== q));
+    row.append(label, remove);
+    box.append(row);
+  }
+}
+async function saveQuiet(items) {
+  const result = await post('/api/settings/holiday-blackouts', {items});
+  if (result.ok) { quiet = items; drawQuiet(); }
+  say(result.ok ? PHONE.saved : PHONE.error);
+  return result.ok;
+}
+async function addQuiet(event) {
+  event.preventDefault();
+  const form = event.target;
+  const day = {date: form.date.value, name: form.elements.name.value.trim(), note: '', block_auto: true};
+  if (await saveQuiet([...quiet.filter(q => q.date !== day.date), day].sort((a, b) => a.date.localeCompare(b.date)))) form.reset();
+}
+
+async function planGame(event) {
+  event.preventDefault();
+  const form = event.target;
+  const error = el('game-err');
+  error.textContent = '';
+  if (new Date(form.date.value + 'T' + form.time.value) - Date.now() < 2 * 3600e3) { error.textContent = PHONE.soon; return; }
+  const button = form.querySelector('button');
+  button.disabled = true;
+  const body = {text: '', message_type: form.game.value, target_group: form.where.value,
+    scheduled_date: form.date.value, scheduled_time: form.time.value};
+  if (form.game.value === 'trivia_round') body.poll_options = JSON.stringify(PHONE.trivia);
+  const result = await post('/api/calendar', body);
+  button.disabled = false;
+  if (!result.ok) {
+    error.textContent = result.detail && result.detail.error === 'slot_clash' ? PHONE.clash : PHONE.error;
+    return;
+  }
+  sessionStorage.setItem('qDone', JSON.stringify({text: PHONE.planned}));
+  location.hash = 'week';
+  location.reload();
+}
+drawQuiet();
+</script>

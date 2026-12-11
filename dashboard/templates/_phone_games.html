@@ -1,0 +1,27 @@
+{# Games on the phone: included by questions.html, data from bot/utils/phone_admin.py #}
+<section class="screen bg-games" id="s-games" data-theme="#7cc8e8" hidden>
+  {{ bar(p.games_title or p.missing) }}
+  {% for g in phone.games %}
+  <div class="block">
+    <h2 class="k">{{ g.name }}</h2>
+    <p>{{ g.stock }}</p>
+    {% if g.planned %}
+    <p class="state">{% if g.next %}{{ (p.games_next or '') | replace('{day}', g.next.day) | replace('{time}', g.next.time) }}{% if g.next.target_group == 'test' %} · {{ p.games_test or '' }}{% endif %}{% else %}{{ p.games_none or '' }}{% endif %}</p>
+    {% endif %}
+    <p class="hint">{{ g.note }}</p>
+    {% if g.feature %}<fieldset class="row"><legend class="sr">{{ g.name }}</legend>{{ states(g.feature, g.state) }}</fieldset>{% endif %}
+    {% if g.next %}<a class="do" href="#week">{{ p.games_see or p.missing }}</a>{% endif %}
+  </div>
+  {% endfor %}
+  <form class="block" style="border:0" onsubmit="planGame(event)">
+    <h2 class="k">{{ p.games_plan or p.missing }}</h2>
+    <label class="field">{{ p.games_which or '' }}<select name="game">{% for g in phone.games if g.planned %}<option value="{{ g.key }}">{{ g.name }}</option>{% endfor %}</select></label>
+    <label class="field">{{ p.games_where or '' }}<select name="where"><option value="main">{{ (p.states or {}).main }}</option><option value="test">{{ p.games_test or '' }}</option></select></label>
+    <div class="two">
+      <label class="field">{{ p.games_day or '' }}<input type="date" name="date" min="{{ phone.quiet_from }}" required></label>
+      <label class="field">{{ p.games_time or '' }}<input type="time" name="time" value="21:00" required></label>
+    </div>
+    <p id="game-err" role="alert" style="margin-top:12px"></p>
+    <button class="dark">{{ p.games_go or p.missing }}</button>
+  </form>
+</section>

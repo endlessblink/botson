@@ -1,0 +1,43 @@
+{# Settings on the phone: included by questions.html, data from bot/utils/phone_admin.py #}
+<section class="screen bg-paper" id="s-settings" data-theme="#f3efe6" hidden>
+  <div class="bar"><a href="#more">{{ icon('back') }}{{ c.page_quick_more or p.missing }}</a><h1 class="k">{{ p.settings_title or p.missing }}</h1></div>
+
+  <details class="sec"><summary><h2 class="k">{{ p.features_title or p.missing }}</h2>{{ icon('down') }}</summary>
+    <p class="hint">{{ p.features_hint or '' }}</p>
+    {% for f in phone.features %}
+    <fieldset class="row"><legend>{{ f.label }}</legend>{{ states(f.key, f.state, f.choices) }}</fieldset>
+    {% endfor %}
+  </details>
+
+  <details class="sec"><summary><h2 class="k">{{ p.channels_title or p.missing }}</h2>{{ icon('down') }}</summary>
+    <p class="hint">{{ p.channels_hint or '' }}</p>
+    {% for r in phone.channels %}
+    <label class="field">{{ r.label }}<select data-channel="{{ r.key }}" data-teasers="{{ r.teasers | tojson | forceescape }}" data-was="{{ r.topic or '' }}" onchange="saveChannel(this)">
+      <option value="">{{ p.channels_off or '' }}</option>
+      {% for t in phone.topics %}<option value="{{ t.id }}" {% if t.id == r.topic %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+    </select></label>
+    {% endfor %}
+  </details>
+
+  <details class="sec"><summary><h2 class="k">{{ p.points_title or p.missing }}</h2>{{ icon('down') }}</summary>
+    <p class="hint">{{ p.points_hint or '' }}</p>
+    <form onsubmit="savePoints(event)">
+      {% for r in phone.points %}
+      <label class="row num-row"><span>{{ r.label }}</span><input type="number" inputmode="numeric" min="0" max="1000" required name="{{ r.key }}" value="{{ r.value }}"></label>
+      {% endfor %}
+      <button class="dark">{{ p.save or p.missing }}</button>
+    </form>
+  </details>
+
+  <details class="sec"><summary><h2 class="k">{{ p.quiet_title or p.missing }}</h2>{{ icon('down') }}</summary>
+    <p class="hint">{{ p.quiet_hint or '' }}</p>
+    <div id="quiet-list"></div>
+    <form onsubmit="addQuiet(event)">
+      <label class="field">{{ p.quiet_date or '' }}<input type="date" name="date" min="{{ phone.quiet_from }}" required></label>
+      <label class="field">{{ p.quiet_name or '' }}<input name="name" maxlength="80" required></label>
+      <button class="dark">{{ p.quiet_add or p.missing }}</button>
+    </form>
+  </details>
+
+  <div class="block" style="border:0"><a class="do" href="/settings">{{ c.page_full_dashboard or p.missing }}</a></div>
+</section>

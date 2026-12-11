@@ -17,7 +17,7 @@ const sideways = (page) => page.evaluate(() => document.documentElement.scrollWi
 test('home fits the phone, opens every screen, and the back button returns to it', async ({ page }) => {
   await expect(page.locator('#s-home')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(844);
-  for (const name of ['waiting', 'week', 'write', 'more']) {
+  for (const name of ['waiting', 'week', 'games', 'write', 'more']) {
     await page.locator(`#s-home a[href="#${name}"]`).click();
     await expect(page.locator(`#s-${name}`)).toBeVisible();
     await expect(page.locator('.screen:visible')).toHaveCount(1);

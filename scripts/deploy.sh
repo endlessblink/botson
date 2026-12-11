@@ -64,6 +64,12 @@ with open(sys.argv[1], 'w') as output:
     json.dump(weekly if weekly.get('revision', 0) > 0 else None, output)
 PY
 
+# Settings changed from the dashboard or the phone app live in the same file; the reset below
+# would silently put the released values back (2026-12-11).
+SETTINGS_CHANGES=$(mktemp "$REPO_DIR/data/settings-deploy.XXXXXX")
+chmod 600 "$SETTINGS_CHANGES"
+.venv/bin/python scripts/preserve_settings.py save "$SETTINGS_CHANGES"
+
 if [ "$BEFORE" = "$AFTER" ]; then
   echo "Already up to date."
 else
@@ -113,6 +119,9 @@ if value is not None:
     os.replace(temporary,path)
 PY
 chown "$SERVICE_USER:$SERVICE_USER" config/community_participation.yaml
+.venv/bin/python scripts/preserve_settings.py apply "$SETTINGS_CHANGES"
+chown "$SERVICE_USER:$SERVICE_USER" config/settings.yaml
+rm -f "$SETTINGS_CHANGES"
 flock -u 8
 rm -f "$PARTICIPATION_SNAPSHOT"
 flock -u 9
