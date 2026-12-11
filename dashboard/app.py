@@ -1789,6 +1789,12 @@ async def question_bank_page(request: Request, db: Database = Depends(get_db)):
     free = await qbank.free_days(db, cfg, today, int(cfg.get("fill_ahead_days") or 7), include_skipped=True)
     view = publishing_view.build(today=today, messages=messages, bank=bank, copy=copy,
                                  topic_names=topic_names, target=target, free=free)
+    from bot.utils import phone_events
+    try:
+        event_view = await phone_events.build(db, today)
+    except Exception:  # the questions must open even when the events list is broken
+        logger.exception("[phone_events] could not build the events screen")
+        event_view = {"requests": [], "published": []}
     own_topics = [{"key": key, "name": topic_names.get(tid) or key}
                   for key, tid in _question_bank_topics().items()]
     phone_copy = load_copy_block("phone", default={}) or {}
@@ -1811,6 +1817,7 @@ async def question_bank_page(request: Request, db: Database = Depends(get_db)):
         "refresh_after_s": int(cfg.get("refresh_after_s") or 60),
         "p": phone_copy, "phone": phone,
         "trivia_defaults": (settings.get("trivia") or {}).get("populate_defaults") or {},
+        "event_view": event_view, "ev": load_copy_block(phone_events.COPY, default={}) or {},
     })
 
 
@@ -1903,7 +1910,7 @@ self.addEventListener('push', (event) => {
   try { data = event.data ? event.data.json() : {}; } catch (_) {}
   event.waitUntil(self.registration.showNotification(data.title || '', {
     body: data.body || '', dir: 'rtl', lang: 'he', icon: '/static/favicon.svg',
-    data: {url: data.url || '/questions'}, tag: 'question-bank', renotify: true,
+    data: {url: data.url || '/questions'}, tag: data.url || '/questions', renotify: true,
   }));
 });
 self.addEventListener('notificationclick', (event) => {
@@ -4790,6 +4797,12 @@ async def member_event_submit(token: str, request: Request, db: Database = Depen
         await notify_admins_of_request(bot, req, auto_published=auto)
     except Exception:
         logger.exception("[member_events] admin DM failed for request %s", req["id"])
+    if not auto:
+        from bot.utils.phone_events import notify_request
+        try:
+            await notify_request(db, req, datetime.now(ZoneInfo("Asia/Jerusalem")).date())
+        except Exception:
+            logger.exception("[member_events] phone notification failed for request %s", req["id"])
     logger.info("[member_events] request %s submitted by %s (%s)", req["id"], req["requester_id"], req["platform"])
     return {"status": "ok"}
 
@@ -4811,6 +4824,14 @@ async def decide_member_event(request_id: int, decision: str, request: Request, 
         return result
     if decision == "reject":
         return {"status": "ok" if await reject_request(db, request_id) else "already_decided"}
+    if decision == "edit":
+        from bot.utils.phone_events import edit_request
+
+        status, errors = await edit_request(db, request_id, await request.json())
+        if errors:
+            c = _member_form_copy()
+            return JSONResponse({"status": status, "errors": {f: c.get(k) for f, k in errors.items()}}, status_code=422)
+        return {"status": status}
     raise HTTPException(status_code=404)
 
 
@@ -4886,6 +4907,68 @@ async def delete_event(event_id: int, request: Request, db: Database = Depends(g
     except Exception:
         logger.warning("[events] pin check after deleting event %s failed", event_id, exc_info=True)
     return {"status": "ok"}
+
+
+@app.post("/api/events/{event_id}/cancel")
+async def cancel_published_event(event_id: int, request: Request, db: Database = Depends(get_db)):
+    """Phone app: take a published event down. Body {tell: true} also says so in its groups."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from telegram import Bot
+    from bot.utils.event_pins import sync_all
+    from bot.utils.phone_events import cancel_event
+
+    data = await request.json()
+    bot = Bot(os.getenv("BOT_TOKEN", ""))
+    result = await cancel_event(bot, db, event_id, tell=data.get("tell") is True,
+                                today=datetime.now(ZoneInfo("Asia/Jerusalem")).date())
+    try:
+        await sync_all(bot, db)
+    except Exception:
+        logger.warning("[events] pin check after cancelling event %s failed", event_id, exc_info=True)
+    return result
+
+
+async def _botty_trivia(method: str, path: str, body: dict | None = None) -> dict:
+    """Botty's trivia draft API, on the same address and key as its throttle report."""
+    from urllib.parse import urljoin
+
+    import httpx
+
+    base = os.getenv("WHATSAPP_THROTTLE_REPORT_URL", "").strip()
+    key = os.getenv("WHATSAPP_WAHA_API_KEY", "").strip()
+    if not base or not key:
+        raise HTTPException(status_code=503, detail="Botty not configured")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.request(method, urljoin(base, path), json=body, headers={"X-Api-Key": key})
+        resp.raise_for_status()
+        data = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("botty trivia %s failed: %s", path, exc)
+        raise HTTPException(status_code=502, detail="Botty unavailable")
+    # The operator plays too: only these fields go on, so an answer can never slip through.
+    return {"status": data.get("status"), "gameDate": data.get("gameDate"), "when": data.get("when"),
+            "questions": [{"question": q.get("question"), "options": q.get("options") or []}
+                          for q in data.get("questions") or []]}
+
+
+@app.get("/api/botti/trivia")
+async def botti_trivia(request: Request):
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    return await _botty_trivia("GET", "/api/whatsapp/trivia/draft")
+
+
+@app.post("/api/botti/trivia")
+async def botti_trivia_decide(request: Request):
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    data = await request.json()
+    if not isinstance(data.get("approve"), bool):
+        raise HTTPException(status_code=400, detail="approve must be true or false")
+    return await _botty_trivia("POST", "/api/whatsapp/trivia/decision",
+                               {"approve": data["approve"], "gameDate": str(data.get("gameDate") or "")})
 
 
 @app.post("/api/event-ideas")

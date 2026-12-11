@@ -1,0 +1,61 @@
+{# Botti in the "more" screen of questions.html: WhatsApp connection and the Friday trivia.
+   The operator plays too, so the right answers never reach this page.
+   Copy: config/copy/phone_events.yaml. #}
+<div class="block" id="botti"><h2 class="k">{{ ev.botti_title }}</h2>
+  <p id="wa-state" role="status">{{ ev.wa_checking }}</p>
+  <a id="wa-fix" class="do" href="/whatsapp" hidden>{{ ev.wa_fix }}</a>
+</div>
+<div class="block" id="trivia" hidden><h2 class="k">{{ ev.trivia_title }}</h2>
+  <p id="trivia-state" role="status"></p>
+  <details id="trivia-list" hidden><summary class="do">{{ ev.trivia_show }}</summary><ol style="padding-inline-start:22px"></ol></details>
+  <p id="trivia-err" class="ev-err" role="alert"></p>
+  <button type="button" id="trivia-yes" class="dark" onclick="triviaDecide(true)" hidden>{{ ev.trivia_approve }}</button>
+  <button type="button" id="trivia-no" class="plain" onclick="triviaDecide(false)" hidden></button>
+</div>
+<script>
+let triviaDate = '', moreSub = '';
+function triviaShow(t) {
+  const asked = t.status === 'pending' || t.status === 'approved';
+  triviaDate = t.gameDate || '';
+  el('trivia').hidden = false;
+  el('trivia-state').textContent = ({pending: EV_COPY.trivia_pending, approved: (EV_COPY.trivia_approved || '').replace('{when}', t.when || ''),
+    cancelled: EV_COPY.trivia_cancelled, none: EV_COPY.trivia_none})[t.status] || EV_COPY.trivia_unavailable;
+  el('trivia-yes').hidden = t.status !== 'pending';
+  el('trivia-no').hidden = !asked;
+  el('trivia-no').textContent = t.status === 'approved' ? EV_COPY.trivia_revoke : EV_COPY.trivia_cancel;
+  el('trivia-list').hidden = !asked;
+  el('trivia-list').querySelector('ol').replaceChildren(...(asked ? t.questions || [] : []).map(q => {
+    const li = document.createElement('li');
+    const options = document.createElement('p');
+    li.style.marginTop = '14px';
+    li.textContent = q.question;
+    options.style.fontWeight = '400';
+    options.textContent = q.options.join(' / ');
+    li.append(options);
+    return li;
+  }));
+  if (t.status === 'pending') el('more-sub').textContent = EV_COPY.trivia_home;
+}
+async function triviaDecide(approve) {
+  const buttons = [el('trivia-yes'), el('trivia-no')];
+  buttons.forEach(b => { b.disabled = true; });
+  el('trivia-err').textContent = '';
+  try {
+    const response = await fetch('/api/botti/trivia', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({approve, gameDate: triviaDate})});
+    if (!response.ok) throw new Error('trivia');
+    triviaShow(await response.json());
+    el('more-sub').textContent = moreSub;
+  } catch (_) { el('trivia-err').textContent = EV_COPY.error; }
+  buttons.forEach(b => { b.disabled = false; });
+}
+document.addEventListener('DOMContentLoaded', () => {
+  moreSub = el('more-sub').textContent;
+  fetch('/api/botti/trivia').then(r => r.ok ? r.json() : {status: ''}).catch(() => ({status: ''})).then(triviaShow)
+    .then(() => fetch('/api/whatsapp/status')).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(({status}) => {
+      const ok = status === 'WORKING';
+      el('wa-state').textContent = ok ? EV_COPY.wa_ok : status === 'SCAN_QR_CODE' ? EV_COPY.wa_scan : status ? EV_COPY.wa_down : EV_COPY.error;
+      el('wa-fix').hidden = ok || !status;
+      if (status && !ok) el('more-sub').textContent = EV_COPY.push_botti_title;
+    });
+});
+</script>

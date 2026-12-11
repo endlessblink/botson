@@ -35,7 +35,9 @@
     .bg-wait { background:var(--wait); } .bg-events { background:var(--events); color:#fff; } .bg-week { background:var(--week); }
     .bg-write { background:var(--write); } .bg-games { background:var(--games); } .bg-paper { background:var(--paper); }
 
-    .hub { display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1.45fr 1fr 1fr; min-height:max(100dvh, 560px); }
+    .hub { display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1.45fr 1fr 1fr auto; min-height:max(100dvh, 640px); }
+    .tile.low { flex-direction:row; align-items:center; gap:14px; padding-block:14px calc(14px + env(safe-area-inset-bottom)); }
+    .tile.low .k { font-size:40px; margin:0; }
     .tile { padding:22px; display:flex; flex-direction:column; position:relative; min-width:0; }
     .tile:active { filter:brightness(.94); }
     .tile.wide { grid-column:1 / 3; }
@@ -153,34 +155,39 @@
 {% for day in view.timeline %}{% for i in day['items'] %}{% if not next.item and i.tone == 'set' %}{% set next.item = i %}{% set next.day = day.label %}{% endif %}{% endfor %}{% endfor %}
 {% set free_days = namespace(n=0) %}
 {% for day in view.timeline %}{% for i in day['items'] if i.own %}{% set free_days.n = free_days.n + 1 %}{% endfor %}{% endfor %}
+{% set waiting_total = event_view.requests | length + view.waiting | length %}
 
 <main>
 <section class="screen" id="s-home" data-theme="#ffc72e">
   <h1 hidden>{{ c.page_title or '' }}</h1>
   <nav class="hub">
     <a class="tile wide bg-wait" href="#waiting">
-      {% if view.waiting %}
+      {% if waiting_total %}
       <span class="go">{{ icon('back', 34) }}</span>
-      <span class="k n">{{ view.waiting | length }}</span>
-      <span class="k">{{ (c.page_home_waiting_one if view.waiting | length == 1 else c.page_home_waiting) or '[copy missing]' }}</span>
+      <span class="k n">{{ waiting_total }}</span>
+      <span class="k">{{ (c.page_home_waiting_one if waiting_total == 1 else c.page_home_waiting) or '[copy missing]' }}</span>
       {% else %}
       <span class="k">{{ c.page_home_clear or '[copy missing]' }}</span>
       {% endif %}
       <span>{% if next.item %}{{ c.page_home_next or '' }} {{ next.day }}, {{ next.item.time }}{% else %}{{ c.page_home_no_next or '' }}{% endif %}</span>
     </a>
-    <a class="tile bg-games" href="#games">{{ icon('game', 30) }}<span class="k">{{ p.games_title or p.missing }}</span><span>{% set game = phone.games | selectattr('next') | map(attribute='next') | sort(attribute='at') | first %}{% if game %}{{ (p.games_next or '') | replace('{day}', game.day) | replace('{time}', game.time) }}{% else %}{{ p.games_none or '' }}{% endif %}</span></a>
+    {% set ev_wait = event_view.requests | length %}{% set ev_up = event_view.published | length %}
+    <a class="tile bg-events" href="#events">{{ icon('ticket', 30) }}<span class="k">{{ ev.title }}</span>
+      <span>{% if ev_wait %}{{ ev.home_waiting_one if ev_wait == 1 else ev.home_waiting | replace('{n}', ev_wait) }}{% elif ev_up %}{{ ev.home_upcoming_one if ev_up == 1 else ev.home_upcoming | replace('{n}', ev_up) }}{% else %}{{ ev.home_none }}{% endif %}</span></a>
     <a class="tile bg-week" href="#week">{{ icon('cal', 30) }}<span class="k">{{ c.page_week_short or '[copy missing]' }}</span>
       <span>{% if free_days.n == 1 %}{{ c.page_home_free_one or '' }}{% elif free_days.n %}{{ (c.page_home_free or '') | replace('{n}', free_days.n) }}{% else %}{{ c.page_home_full or '' }}{% endif %}</span></a>
+    <a class="tile bg-games" href="#games">{{ icon('game', 30) }}<span class="k">{{ p.games_title or p.missing }}</span><span>{% set game = phone.games | selectattr('next') | map(attribute='next') | sort(attribute='at') | first %}{% if game %}{{ (p.games_next or '') | replace('{day}', game.day) | replace('{time}', game.time) }}{% else %}{{ p.games_none or '' }}{% endif %}</span></a>
     <a class="tile bg-write" href="#write">{{ icon('plus', 30) }}<span class="k">{{ c.page_write_title or '[copy missing]' }}</span><span>{{ c.page_write_sub or '' }}</span></a>
-    <a class="tile bg-paper" href="#more">{{ icon('more', 30) }}<span class="k">{{ c.page_quick_more or '[copy missing]' }}</span><span>{{ p.home_sub or '' }}</span></a>
+    <a class="tile wide low bg-paper" href="#more">{{ icon('more', 30) }}<span class="k">{{ c.page_quick_more or '[copy missing]' }}</span><span id="more-sub">{{ p.home_sub or '' }}</span></a>
   </nav>
 </section>
 
 <section class="screen bg-wait" id="s-waiting" data-theme="#ffc72e" hidden>
+  {% include "_phone_event_cards.html" %}
   {% for i in view.waiting %}
-  <article class="card" data-ref="{{ i.ref }}" {% if not loop.first %}hidden{% endif %}>
+  <article class="card" data-ref="{{ i.ref }}" {% if event_view.requests or not loop.first %}hidden{% endif %}>
     <div class="bar"><a href="#home">{{ icon('back') }}{{ c.page_home or '' }}</a>
-      {% if view.waiting | length > 1 %}<button type="button" class="next" onclick="nextCard()" aria-label="{{ c.page_next or '' }}">{{ (c.page_deck_count or '') | replace('{n}', loop.index) | replace('{total}', loop.length) }}{{ icon('back') }}</button>{% endif %}</div>
+      {% if waiting_total > 1 %}<button type="button" class="next" onclick="nextCard()" aria-label="{{ c.page_next or '' }}">{{ (c.page_deck_count or '') | replace('{n}', event_view.requests | length + loop.index) | replace('{total}', waiting_total) }}{{ icon('back') }}</button>{% endif %}</div>
     <p class="meta">{{ i.kind }} · {{ i.where }}<br>{{ i.when }}</p>
     <h2 class="k big {% if i.text | length > 170 %}l{% elif i.text | length > 70 %}m{% endif %}">{{ i.text }}</h2>
     {% if i.hook %}<p class="hook">{{ i.hook }}</p>{% endif %}
@@ -191,11 +198,14 @@
       {% for a in i.quick if a.primary %}<button type="button" class="main" onclick="quick(this, '{{ i.ref }}', '{{ a.key }}')">{{ icon('check', 28) }}{{ a.label }}</button>{% endfor %}
     </div>
   </article>
-  {% else %}
+  {% endfor %}
+  {% if not waiting_total %}
   {{ bar('') }}
   <div class="none"><h2 class="k big" style="padding:0">{{ c.page_home_clear or '' }}</h2><p>{{ c.page_waiting_empty or '' }}</p><a class="do" href="#write">{{ c.page_write_link or '' }}</a></div>
-  {% endfor %}
+  {% endif %}
 </section>
+
+{% include "_phone_events.html" %}
 
 <section class="screen bg-paper" id="s-week" data-theme="#f3efe6" hidden>
   {{ bar(c.page_week_short or '') }}
@@ -254,6 +264,7 @@
 <section class="screen bg-paper" id="s-more" data-theme="#f3efe6" hidden>
   {{ bar(c.page_quick_more or '') }}
   <a class="block go-row" href="#settings"><span><span class="k">{{ p.settings_title or p.missing }}</span>{{ p.settings_sub or '' }}</span>{{ icon('back', 30) }}</a>
+  {% include "_phone_botti.html" %}
   <div class="block"><h2 class="k">{{ c.page_botti_title or '' }}</h2>
     {% for i in view.botti %}
     <div class="it" style="padding-inline:0" data-ref="{{ i.ref }}"><p class="txt">{{ i.text }}</p><p class="state">{{ i.state }}</p><button type="button" class="do" onclick="openItem('{{ i.ref }}')">{{ c.page_change or '' }}</button></div>
@@ -290,7 +301,7 @@
 <script>
 const ITEMS = {{ view['items']|tojson }};
 const COPY = {{ {'save': c.page_do_save_text, 'move': c.page_do_move, 'error': c.page_error, 'no_free_day': c.page_no_free_day, 'no_spare': c.page_no_spare, 'own_empty': c.page_own_empty, 'blocked': c.page_push_blocked, 'sent': c.page_push_sent, 'done': c.page_done or {}}|tojson }};
-const SCREENS = ['home', 'waiting', 'week', 'write', 'more', 'settings', 'games'];
+const SCREENS = ['home', 'waiting', 'events', 'week', 'write', 'more', 'settings', 'games'];
 let current = null;
 
 function el(id) { return document.getElementById(id); }
@@ -305,7 +316,7 @@ function route() {
   const color = el('s-' + screen).dataset.theme;
   document.querySelector('meta[name=theme-color]').content = color;
   document.documentElement.style.background = color;
-  if (screen === 'waiting' && ref && ITEMS[ref]) showCard(ref);
+  if (screen === 'waiting' && ref) showCard(ref);
   window.scrollTo(0, 0);
   if (screen === 'write' && ref && el('own-day')) { el('own-day').value = ref; el('own').scrollIntoView(); }
 }
@@ -514,7 +525,7 @@ let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   const typed = el('own-text') && el('own-text').value.trim();
-  const busy = el('sheet').open || typed || document.activeElement.matches('input, textarea, select');
+  const busy = document.querySelector('dialog[open]') || typed || document.activeElement.matches('input, textarea, select');
   if (hiddenAt && Date.now() - hiddenAt > {{ refresh_after_s * 1000 }} && !busy && navigator.onLine) location.reload();
 });
 </script>
