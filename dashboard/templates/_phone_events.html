@@ -97,7 +97,7 @@ async function evDecide(button, id, decision) {
   const text = result.status === 'already_decided' ? EV_COPY.already
     : result.status === 'partial' ? EV_COPY.done_partial
     : result.status === 'ok' ? EV_COPY['done_' + decision] : '';
-  if (text) { evDone(text, '#waiting'); return; }
+  if (text) { evDone(text, deckNext()); return; }
   // A publish that broke may have gone out already: no second try from here.
   const line = box.querySelector('.err');
   line.textContent = decision === 'approve' ? EV_COPY.failed : EV_COPY.error;

@@ -81,6 +81,8 @@ trivia_pending: "מחכה לאישור שלך. בלי אישור היא לא ת�
 trivia_approved: "אושרה ותצא {when}"
 trivia_cancelled: "בוטלה, השבוע אין טריוויה"
 trivia_none: "הטריוויה הבאה תוכן ביום חמישי בערב"
+trivia_failed: "השאלות של השבוע לא הצליחו להיכתב"
+trivia_expired: "לא יצאה, כי היא לא אושרה בזמן"
 trivia_unavailable: "לא הצלחתי לבדוק מה מצב הטריוויה"
 trivia_show: "לראות את השאלות, בלי התשובות"
 trivia_approve: "לאשר את הטריוויה"

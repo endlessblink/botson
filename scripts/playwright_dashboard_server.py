@@ -67,6 +67,7 @@ async def _prepare_db(db_path: str) -> None:
             status="scheduled",
         )
         await _seed_questions(db)
+        await _seed_events(db)
     finally:
         await db.close()
 
@@ -92,6 +93,31 @@ async def _seed_questions(db: Database) -> None:
     await db.create_scheduled_message(
         text="בוקר טוב! איך נפתח השבוע אצלכם?", message_type="morning", channel_topic_id=4037,
         target_group="main", scheduled_date=day(2), scheduled_time="08:30", status="scheduled")
+
+
+async def _seed_events(db: Database) -> None:
+    """Two member requests that wait, one whose day passed, and one published event with sign-ups."""
+    now = datetime.now(ZoneInfo("Asia/Jerusalem"))
+
+    def day(n: int) -> str:
+        return (now.date() + timedelta(days=n)).isoformat()
+
+    async def request(title: str, when: str, **fields) -> None:
+        rid = await db.create_event_request(
+            token=title, platform="telegram", requester_id="5", requester_name="דנה",
+            created_at=now.isoformat(), expires_at=now.isoformat())
+        await db.update_event_request(rid, status="submitted", title=title, event_date=when, event_time="19:30",
+                                      place_type="in_person", submitted_at=now.isoformat(), **fields)
+
+    await request("מפגש חברתי ואולי משחקי קופסא", day(4), location="פאב בתל אביב", organizer="יואב",
+                  cover_path="covers/playwright-event.png", link="https://example.com/event",
+                  description="מי שרוצה מביא משחק.\nיושבים בקומה השנייה, ליד החלון.")
+    await request("ערב סרט", day(6), location="חיפה")
+    await request("אירוע שכבר עבר", day(-2), location="חיפה")
+    event_id = await db.create_event("טיול בוקר בפארק", "", day(8), "09:00", "פארק הירקון", 0)
+    await db.update_event(event_id, message_id=77, tg_chat_id=int(os.environ.get("GROUP_ID", "0")))
+    await db.update_event_rsvp(event_id, 5, "yes")
+    await db.update_event_rsvp(event_id, 6, "maybe")
 
 
 if __name__ == "__main__":

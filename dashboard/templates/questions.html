@@ -324,6 +324,12 @@ window.addEventListener('hashchange', route);
 
 const cards = [...document.querySelectorAll('.card')];
 function showCard(ref) { if (cards.some(x => x.dataset.ref === ref)) cards.forEach(x => { x.hidden = x.dataset.ref !== ref; }); }
+// The card after this one, so a decision never throws the operator back to the top of the pile.
+function deckNext() {
+  const at = cards.findIndex(x => !x.hidden);
+  const next = cards[at + 1] || cards[0];
+  return next && next !== cards[at] ? '#waiting/' + next.dataset.ref : '#waiting';
+}
 function nextCard() {
   const at = cards.findIndex(x => !x.hidden);
   showCard(cards[(at + 1) % cards.length].dataset.ref);
@@ -367,13 +373,18 @@ function openItem(ref) {
 function finish(a, item) {
   const undo = a.endpoint === 'bank' && ['approve', 'edit', 'skip'].includes(a.action) ? item.id : 0;
   if (COPY.done[a.key]) sessionStorage.setItem('qDone', JSON.stringify({text: COPY.done[a.key], undo}));
-  if (location.hash.startsWith('#waiting/') || location.hash.startsWith('#write/')) history.replaceState(null, '', location.hash.split('/')[0]);
+  if (location.hash.startsWith('#waiting')) history.replaceState(null, '', deckNext());
+  else if (location.hash.startsWith('#write/')) history.replaceState(null, '', '#write');
   location.reload();
 }
 async function undoLast(button) {
   button.disabled = true;
   const error = await send({endpoint: 'bank', action: 'undo'}, '', {id: +button.dataset.id});
-  if (!error) { location.reload(); return; }
+  if (!error) {
+    if (location.hash.startsWith('#waiting')) history.replaceState(null, '', '#waiting/b' + button.dataset.id);
+    location.reload();
+    return;
+  }
   el('toast').firstElementChild.textContent = error;
 }
 
