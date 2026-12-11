@@ -214,7 +214,7 @@
     <h2 class="k">{{ c.page_write_own or '[copy missing]' }}</h2>
     {% if free_days.n %}
     <textarea id="own-text" class="own" aria-label="{{ c.page_write_own or '' }}" style="width:100%;padding:12px 14px;font-size:20px;font-weight:400;background:#fff;border:2px solid"></textarea>
-    <label class="field">{{ c.page_own_topic or '' }}<select id="own-topic"><option value=""></option>{% for t in own_topics %}<option value="{{ t.key }}">{{ t.name }}</option>{% endfor %}</select></label>
+    <label class="field">{{ c.page_own_topic or '' }}<select id="own-topic"><option value="">{{ c.page_own_topic_pick or '' }}</option>{% for t in own_topics %}<option value="{{ t.key }}">{{ t.name }}</option>{% endfor %}</select></label>
     <label class="field">{{ c.page_own_day or '' }}<select id="own-day">{% for day in view.timeline %}{% for i in day['items'] if i.own %}<option value="{{ i.ref }}">{{ day.label }}, {{ i.time }}</option>{% endfor %}{% endfor %}</select></label>
     <p id="own-err" role="alert" style="margin-top:12px"></p>
     <button class="plain">{{ c.page_own_go or '[copy missing]' }}</button>
