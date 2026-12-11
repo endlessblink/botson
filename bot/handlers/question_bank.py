@@ -397,16 +397,16 @@ async def _refill(bot, db: Database, count: int | None = None) -> None:
         week = _c("week_label", start=slots[0][0], end=slots[-1][0]) if slots else ""
         rows = await _build_rows(db, cfg, [], week, today, count=count)
         await _send_spares(bot, _reviewers(cfg), rows)
-        await _autofill(db, cfg)
+        await _autofill(db, cfg, count)
     except Exception:  # noqa: BLE001
         logger.exception("question bank refill failed")
     finally:
         _refilling = False
 
 
-async def _autofill(db: Database, cfg: dict) -> int:
+async def _autofill(db: Database, cfg: dict, requested: int | None = None) -> int:
     """Free days in the coming week get a ready question, waiting for the operator's approval."""
-    filled = await qb.autofill(db, cfg, datetime.now(_TZ).date())
+    filled = await qb.autofill(db, cfg, datetime.now(_TZ).date(), requested)
     if filled:
         await _push(db, "push_ready", count=len(filled))
     return len(filled)

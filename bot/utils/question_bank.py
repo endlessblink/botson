@@ -641,10 +641,17 @@ async def add_own(db, cfg: dict, day: str, text: str, category_key: str, topic_i
     return await get(db, row_id)
 
 
-async def autofill(db, cfg: dict, today: date) -> list[dict]:
-    """Fill the coming free days from the ready spares; the operator approves each."""
+async def autofill(db, cfg: dict, today: date, requested: int | None = None) -> list[dict]:
+    """Fill the coming free days from the ready spares; the operator approves each.
+
+    `requested`: the operator asked for that many questions, so they also go to days he
+    skipped, and to later days when the coming ones are full."""
     filled = []
-    for day, _ in await free_days(db, cfg, today, int(cfg.get("fill_ahead_days") or 0)):
+    if requested:
+        days = (await free_days(db, cfg, today, 60, include_skipped=True))[:requested]
+    else:
+        days = await free_days(db, cfg, today, int(cfg.get("fill_ahead_days") or 0))
+    for day, _ in days:
         row = await fill_day(db, cfg, day, today)
         if not row:
             break

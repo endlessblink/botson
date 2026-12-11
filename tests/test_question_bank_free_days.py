@@ -127,6 +127,38 @@ class FreeDayTests(unittest.TestCase):
         self.assertEqual(days, [d(1), d(3)])
         self.assertEqual(left, 0)
 
+    def test_requested_questions_reach_the_page_when_every_free_day_was_skipped(self):
+        """Noam 2026-12-10: the page had nothing waiting, and the counter could not fill it,
+        because the only empty days were ones whose question he had removed."""
+        from bot.handlers import question_bank as handler
+
+        async def run():
+            db = await self._db()
+            try:
+                for day in (d(1), d(3)):
+                    await qb.insert_rows(db, "r", [{"text": f"הוסרה {day}?", "category_key": "movies", "slot_date": day,
+                                                    "slot_time": "18:00", "status": "rejected"}], {"movies": 54})
+
+                async def write(db_, *_args, **_kw):
+                    return await qb.insert_rows(db_, "n", [
+                        {"text": t, "category_key": "movies", "slot_date": None, "slot_time": None, "status": "backup"}
+                        for t in ("חדשה ראשונה?", "חדשה שנייה?")], {"movies": 54})
+
+                async def quiet(*_args, **_kw):
+                    return None
+
+                automatic = await qb.autofill(db, CFG, TODAY)
+                with patch.object(handler, "_build_rows", write), patch.object(handler, "_send_spares", quiet), \
+                        patch.object(handler, "_push", quiet):
+                    await handler._refill(None, db, 2)
+                return automatic, [r["slot_date"] for r in await qb.rows_for_slots(db, ["proposed"], d(1))]
+            finally:
+                await db.close()
+        automatic, waiting = asyncio.run(run())
+        self.assertEqual(automatic, [])  # the automatic fill still respects a skipped day
+        self.assertIn(d(1), waiting)
+        self.assertIn(d(3), waiting)
+
     def test_a_skipped_day_can_get_a_new_question(self):
         async def skip():
             db = await self._db()
