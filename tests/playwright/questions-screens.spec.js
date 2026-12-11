@@ -52,3 +52,15 @@ test('the calendar shows states in words; only changeable items have a button', 
   await expect(page).toHaveURL(/#write\/d/);
   await expect(page.locator('#s-write')).toBeVisible();
 });
+
+// Noam 2026-12-11: "הטקסטים יהיו מיושרים למעלה לפי הכותרות ולא לפי הטקסט התחתון", a fixed design rule.
+test('tile titles line up at the top, however long the text under them is', async ({ page }) => {
+  await page.evaluate(() => document.fonts.ready);
+  const gaps = () => page.locator('#s-home .tile:not(.low)').evaluateAll((tiles) => tiles.map((tile) =>
+    Math.round(tile.querySelector('.k:not(.n)').getBoundingClientRect().top - tile.getBoundingClientRect().top)));
+  const before = await gaps();
+  await page.locator('#s-home .tile:not(.low) > .k:not(.n) + span').evaluateAll((texts) =>
+    texts.forEach((text, i) => { if (i % 2) text.textContent = 'מילה ועוד מילה ועוד מילה ועוד מילה'; }));
+  expect(await gaps()).toEqual(before);
+  expect(new Set(before.slice(1)).size).toBe(1);
+});

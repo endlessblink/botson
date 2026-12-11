@@ -39,7 +39,9 @@
     .tile { padding:22px; display:flex; flex-direction:column; position:relative; min-width:0; }
     .tile:active { filter:brightness(.94); }
     .tile.wide { grid-column:1 / 3; }
-    .tile .k { font-size:54px; margin-top:auto; }
+    /* Titles line up at the top; the text under them never moves them (operator 2026-12-11, fixed rule). */
+    .tile .k { font-size:54px; margin-top:14px; }
+    .tile > .k:first-child, .tile .k.n { margin-top:0; }
     .tile .n { font-size:clamp(110px, 21vh, 190px); line-height:.78; }
     .tile .n + .k { font-size:64px; margin-top:14px; }
     .tile .go { position:absolute; inset-inline-end:22px; top:24px; transform:scaleX(-1); }
