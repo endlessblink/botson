@@ -6,7 +6,7 @@ const { test, expect } = require('@playwright/test');
 test.use({ viewport: { width: 390, height: 844 } });
 test.describe.configure({ mode: 'serial' });
 
-const TRIVIA = { status: 'pending', gameDate: '2026-12-11', when: 'שישי 20:30', questions: [{ question: 'איזה סרט יצא קודם?', options: ['הראשון', 'השני'] }] };
+const TRIVIA = { status: 'pending', gameDate: '2026-12-11', when: 'יום שישי 20:30', questions: [{ question: 'איזה סרט יצא קודם?', options: ['הראשון', 'השני'] }] };
 let trivia;
 let wa;
 
@@ -101,7 +101,7 @@ test('the trivia is approved without its answers, and a lost WhatsApp shows on t
   await page.locator('#trivia-list summary').click();
   await expect(page.locator('#trivia-list')).toContainText('איזה סרט יצא קודם?');
   await page.locator('#trivia-yes').click();
-  await expect(page.locator('#trivia-state')).toContainText('שישי 20:30');
+  await expect(page.locator('#trivia-state')).toContainText('ביום שישי 20:30');
   await expect(page.locator('#trivia-yes')).toBeHidden();
   wa = 'SCAN_QR_CODE';
   await page.reload();
