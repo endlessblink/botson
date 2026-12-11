@@ -42,6 +42,9 @@ theme_stopwords: [איזה, איזו, אילו, באיזה, באיזו, לכם, 
 # The page's "write N new questions" stepper: default and ceiling.
 requested_default: 5
 max_requested: 15
+# The page reloads itself when the operator returns to it after this many seconds away
+# (operator 2026-12-11: the phone app must update by itself).
+refresh_after_s: 60
 
 # How many candidates one generation asks for, and how many backups per slot
 # are kept ready so "swap" is instant.

@@ -362,6 +362,14 @@ const days = [...document.querySelectorAll('.day-chip')].map(b => b.dataset.day)
 if (days.length) pickDay(days.includes(sessionStorage.getItem('qDay')) ? sessionStorage.getItem('qDay') : days[0]);
 const savedY = sessionStorage.getItem('qY');
 if (savedY) { sessionStorage.removeItem('qY'); window.scrollTo(0, +savedY); }
+// The phone app stays open in the background for days: coming back to it loads the current page,
+// unless a question is open or something is being typed.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  const busy = el('sheet').open || document.activeElement.matches('input, textarea, select');
+  if (hiddenAt && Date.now() - hiddenAt > {{ refresh_after_s * 1000 }} && !busy && navigator.onLine) location.reload();
+});
 window.addEventListener('beforeunload', () => sessionStorage.setItem('qY', String(window.scrollY)));
 </script>
 </body>

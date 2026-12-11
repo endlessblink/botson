@@ -1793,6 +1793,7 @@ async def question_bank_page(request: Request, db: Database = Depends(get_db)):
     return templates.TemplateResponse(request, name="questions.html", context={
         "c": copy, "view": view, "target": target, "own_topics": own_topics,
         "more_default": int(cfg.get("requested_default") or 5), "more_max": int(cfg.get("max_requested") or 15),
+        "refresh_after_s": int(cfg.get("refresh_after_s") or 60),
     })
 
 
