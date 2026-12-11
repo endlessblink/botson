@@ -5,6 +5,15 @@
   <p id="wa-state" role="status">{{ ev.wa_checking }}</p>
   <a id="wa-fix" class="do" href="/whatsapp" hidden>{{ ev.wa_fix }}</a>
 </div>
+<div class="block" id="pins" hidden><h2 class="k">{{ ev.pins_title }}</h2>
+  <p id="pins-state" role="status"></p>
+  <div id="pins-code" hidden>
+    <ol style="padding-inline-start:22px">{% for step in ev.pins_steps or [] %}<li style="margin-top:10px">{{ step }}</li>{% endfor %}</ol>
+    <p id="pins-digits" dir="ltr" style="text-align:right;font-size:40px;font-weight:800;letter-spacing:.06em;margin-block:14px;user-select:all"></p>
+  </div>
+  <p id="pins-err" class="ev-err" role="alert"></p>
+  <button type="button" id="pins-get" class="dark" onclick="pinsCode()" hidden>{{ ev.pins_get }}</button>
+</div>
 <div class="block" id="trivia" hidden><h2 class="k">{{ ev.trivia_title }}</h2>
   <p id="trivia-state" role="status"></p>
   <details id="trivia-list" hidden><summary class="do">{{ ev.trivia_show }}</summary><ol style="padding-inline-start:22px"></ol></details>
@@ -48,9 +57,40 @@ async function triviaDecide(approve) {
   } catch (_) { el('trivia-err').textContent = EV_COPY.error; }
   buttons.forEach(b => { b.disabled = false; });
 }
+let pinsTimer = 0;
+function pinsShow(status, justLinked) {
+  const ok = status === 'WORKING', down = status === 'UNREACHABLE';
+  el('pins').hidden = !status || status === 'OFF';
+  el('pins-state').textContent = ok ? (justLinked ? EV_COPY.pins_linked : EV_COPY.pins_ok) : down ? EV_COPY.pins_down : EV_COPY.pins_link;
+  el('pins-get').hidden = ok || down;
+  if (ok) { el('pins-code').hidden = true; clearInterval(pinsTimer); }
+  return !ok && !el('pins').hidden;
+}
+const pinsStatus = () => fetch('/api/whatsapp/pins').then(r => r.ok ? r.json() : {}).catch(() => ({})).then(a => a.status);
+async function pinsCode() {
+  const button = el('pins-get');
+  button.disabled = true;
+  button.textContent = EV_COPY.pins_getting;
+  el('pins-err').textContent = '';
+  try {
+    const response = await fetch('/api/whatsapp/pins/code', {method: 'POST'});
+    if (!response.ok) throw new Error('code');
+    el('pins-digits').textContent = (await response.json()).code;
+    el('pins-code').hidden = false;
+    clearInterval(pinsTimer);
+    pinsTimer = setInterval(async () => {
+      if (await pinsStatus() !== 'WORKING') return;
+      pinsShow('WORKING', true);
+      if (el('more-sub').textContent === EV_COPY.pins_home) el('more-sub').textContent = moreSub;
+    }, 4000);
+  } catch (_) { el('pins-err').textContent = EV_COPY.pins_no_code; }
+  button.textContent = el('pins-code').hidden ? EV_COPY.pins_get : EV_COPY.pins_again;
+  button.disabled = false;
+}
 document.addEventListener('DOMContentLoaded', () => {
   moreSub = el('more-sub').textContent;
-  fetch('/api/botti/trivia').then(r => r.ok ? r.json() : {status: ''}).catch(() => ({status: ''})).then(triviaShow)
+  pinsStatus().then(status => { if (pinsShow(status)) el('more-sub').textContent = EV_COPY.pins_home; })
+    .then(() => fetch('/api/botti/trivia')).then(r => r.ok ? r.json() : {status: ''}).catch(() => ({status: ''})).then(triviaShow)
     .then(() => fetch('/api/whatsapp/status')).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(({status}) => {
       const ok = status === 'WORKING';
       el('wa-state').textContent = ok ? EV_COPY.wa_ok : status === 'SCAN_QR_CODE' ? EV_COPY.wa_scan : status ? EV_COPY.wa_down : EV_COPY.error;

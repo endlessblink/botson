@@ -530,7 +530,7 @@ let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   const typed = el('own-text') && el('own-text').value.trim();
-  const busy = document.querySelector('dialog[open]') || typed || document.activeElement.matches('input, textarea, select');
+  const busy = document.querySelector('dialog[open]') || !el('pins-code').hidden || typed || document.activeElement.matches('input, textarea, select');
   if (hiddenAt && Date.now() - hiddenAt > {{ refresh_after_s * 1000 }} && !busy && navigator.onLine) location.reload();
 });
 </script>

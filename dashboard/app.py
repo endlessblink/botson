@@ -4427,6 +4427,36 @@ async def whatsapp_status(request: Request):
         return {"status": "UNREACHABLE"}
 
 
+@app.get("/api/whatsapp/pins")
+async def whatsapp_pins_status(request: Request):
+    """The second, pin-only WhatsApp connection: OFF / WORKING / waiting to be linked."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from bot.utils.whatsapp_sender import pin_link_status
+
+    try:
+        return {"status": await pin_link_status()}
+    except Exception:
+        return {"status": "UNREACHABLE"}
+
+
+@app.post("/api/whatsapp/pins/code")
+async def whatsapp_pins_code(request: Request):
+    """A short-lived code the operator types on Botty's phone. Never logged or stored."""
+    if not request.session.get("authenticated"):
+        raise HTTPException(status_code=401)
+    from bot.utils.whatsapp_sender import pin_link_code
+
+    try:
+        code = await pin_link_code()
+    except Exception as e:
+        logger.warning("[whatsapp pins] no link code: %s", type(e).__name__)
+        code = None
+    if not code:
+        raise HTTPException(status_code=503)
+    return JSONResponse({"code": code}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/whatsapp/qr")
 async def whatsapp_qr(request: Request):
     if not request.session.get("authenticated"):

@@ -17,6 +17,7 @@ test.beforeEach(async ({ page }) => {
     if (route.request().method() === 'POST') trivia = { ...trivia, status: route.request().postDataJSON().approve ? 'approved' : 'cancelled' };
     await route.fulfill({ json: trivia });
   });
+  await page.route('**/api/whatsapp/pins', route => route.fulfill({ json: { status: 'OFF' } }));
   await page.route('**/api/whatsapp/status', route => route.fulfill({ json: { status: wa } }));
   await page.goto('/login');
   await page.getByLabel(/password|סיסמה/i).fill('playwright-secret');
@@ -107,4 +108,24 @@ test('the trivia is approved without its answers, and a lost WhatsApp shows on t
   await page.reload();
   await expect(page.locator('#wa-fix')).toBeVisible();
   await expect(page.locator('#more-sub')).toHaveText('בוטי התנתק מוואטסאפ');
+});
+
+test('linking the pin connection: the home screen says so, a code appears, and it notices when linked', async ({ page }) => {
+  let pins = 'SCAN_QR_CODE';
+  trivia.status = 'approved';
+  await page.route('**/api/whatsapp/pins', route => route.fulfill({ json: { status: pins } }));
+  await page.route('**/api/whatsapp/pins/code', route => route.fulfill({ json: { code: 'ABCD-1234' } }));
+  await page.goto('/questions#home');
+  await page.reload();
+  await expect(page.locator('#more-sub')).toHaveText('נעיצת האירועים בוואטסאפ מחכה לחיבור');
+  await page.goto('/questions#more');
+  await page.locator('#pins-get').click();
+  await expect(page.locator('#pins-digits')).toHaveText('ABCD-1234');
+  await expect(page.locator('#pins-code li')).toHaveCount(3);
+  expect(await sideways(page)).toBe(false);
+  if (process.env.SHOTS) await page.locator('#pins').screenshot({ path: `${process.env.SHOTS}/pins.png` });
+  pins = 'WORKING';
+  await expect(page.locator('#pins-state')).toContainText('החיבור הצליח', { timeout: 10000 });
+  await expect(page.locator('#pins-code')).toBeHidden();
+  await expect(page.locator('#pins-get')).toBeHidden();
 });

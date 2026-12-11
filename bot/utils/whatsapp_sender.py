@@ -8,6 +8,8 @@ Botty's WhatsApp account only delivers. Configuration comes from env:
   WHATSAPP_WAHA_SESSION  WAHA session name (default "default")
   WHATSAPP_GROUP_ID      target group JID, e.g. 1203...@g.us
   WHATSAPP_TEST_GROUP_ID optional test group JID
+  WHATSAPP_PIN_WAHA_URL  optional second WAHA, same API key and session name, linked to the same
+                         account, that only pins (deploy/whatsapp-pins); unset = pin on the main one
 
 Rows opt in with scheduled_messages.target_group = "whatsapp" or
 "whatsapp_test". Nothing here runs for Telegram rows.
@@ -69,6 +71,52 @@ async def _post(path: str, payload: dict) -> str | None:
     if isinstance(msg_id, dict):
         msg_id = msg_id.get("_serialized")
     return str(msg_id) if msg_id else None
+
+
+def pin_base() -> str:
+    """The pin-only connection's address, or "" when pins go through the main connection."""
+    return os.getenv("WHATSAPP_PIN_WAHA_URL", "").strip().rstrip("/")
+
+
+async def _pin_call(method: str, path: str, body: dict | None = None) -> dict:
+    _, key, _ = _config()
+    async with httpx.AsyncClient(timeout=20) as client:
+        resp = await client.request(method, f"{pin_base()}/api/{path}", json=body, headers={"X-Api-Key": key})
+    resp.raise_for_status()
+    data = resp.json() if resp.content else {}
+    return data if isinstance(data, dict) else {}
+
+
+async def pin_link_status() -> str:
+    """"OFF" when there is no separate pin connection, else its login state ("WORKING", ...)."""
+    if not pin_base():
+        return "OFF"
+    _, _, session = _config()
+    return str((await _pin_call("GET", f"sessions/{session}")).get("status") or "UNKNOWN")
+
+
+async def pin_link_code() -> str | None:
+    """A fresh code that links the pin connection to Botty's WhatsApp account (typed on Botty's
+    phone). None when it is already linked, or not ready to give one."""
+    status = await pin_link_status()
+    if status in ("OFF", "WORKING"):
+        return None
+    _, _, session = _config()
+    if status != "SCAN_QR_CODE":  # it stops by itself when nobody links it for a while
+        await _pin_call("POST", f"sessions/{session}/restart")
+        for _ in range(10):
+            await asyncio.sleep(2)
+            status = await pin_link_status()
+            if status == "SCAN_QR_CODE":
+                break
+        else:
+            return None
+    me = str(((await session_info()).get("me") or {}).get("id") or "")
+    phone = re.split(r"[:@]", me)[0]
+    if not phone.isdigit() or me.endswith("@lid"):
+        raise RuntimeError("Botty's own WhatsApp number is unknown")
+    answer = await _pin_call("POST", f"{session}/auth/request-code", {"phoneNumber": phone})
+    return str(answer.get("code") or "") or None
 
 
 async def session_info() -> dict:
@@ -278,7 +326,7 @@ async def _message_action(chat_id: str, msg_id: str, action: str, payload: dict 
     from urllib.parse import quote
 
     base, key, session = _config()
-    url = f"{base}/api/{session}/chats/{chat_id}/messages/{quote(str(msg_id), safe='')}/{action}"
+    url = f"{pin_base() or base}/api/{session}/chats/{chat_id}/messages/{quote(str(msg_id), safe='')}/{action}"
     async with httpx.AsyncClient(timeout=30) as client:
         resp = await client.post(url, json=payload or {}, headers={"X-Api-Key": key})
     resp.raise_for_status()

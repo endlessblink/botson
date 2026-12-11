@@ -1,0 +1,38 @@
+# A second linked device of Botty's WhatsApp account that only pins event posts.
+#
+# Why: Botty's main connection runs WAHA's GOWS engine (since 2026-12-06), which has no pin
+# support (501; github.com/devlikeapro/waha/issues/2036). The same image's NOWEB engine can pin.
+# When GOWS learns to pin: unset WHATSAPP_PIN_WAHA_URL in Botson's .env and remove this.
+#
+# No webhooks, so messages are never answered twice, and no port outside the server.
+# Server folder: /opt/botti-pins. It takes the API key from Botty's .env:
+#   docker compose --env-file /opt/worlds-greatest-bot/.env up -d
+# Botson reaches it through WHATSAPP_PIN_WAHA_URL=http://127.0.0.1:3052 in /opt/robotnik/.env.
+name: botti-pins
+services:
+  waha-pins:
+    image: devlikeapro/waha:pinned-20261206-gows
+    container_name: botti-pins-waha
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3052:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=NOWEB
+      - WHATSAPP_RESTART_ALL_SESSIONS=true
+      - WAHA_API_KEY=${WAHA_API_KEY:?missing}
+      - WAHA_DASHBOARD_ENABLED=false
+      - WHATSAPP_SWAGGER_ENABLED=false
+    volumes:
+      - ./sessions:/app/.sessions
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "wget", "-O", "-", "-q", "http://localhost:3000/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
