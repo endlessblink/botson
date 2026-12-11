@@ -94,5 +94,21 @@ async function planGame(event) {
   location.hash = 'week';
   location.reload();
 }
+
+// #settings is the list of categories, #settings/points is one of them; back returns to the list.
+const SETTINGS_HOME = {title: el('settings-title').textContent, back: el('settings-back').lastElementChild.textContent};
+function settingsPart() {
+  const [name, key] = location.hash.slice(1).split('/');
+  if (name !== 'settings') return;
+  const parts = [...document.querySelectorAll('#s-settings .part')];
+  const open = parts.find(x => x.dataset.part === key);
+  parts.forEach(x => { x.hidden = x !== open; });
+  show('settings-menu', !open);
+  el('settings-title').textContent = open ? open.dataset.title : SETTINGS_HOME.title;
+  el('settings-back').href = open ? '#settings' : '#more';
+  el('settings-back').lastElementChild.textContent = open ? SETTINGS_HOME.title : SETTINGS_HOME.back;
+}
+window.addEventListener('hashchange', settingsPart);
+settingsPart();
 drawQuiet();
 </script>

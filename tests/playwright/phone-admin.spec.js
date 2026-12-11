@@ -19,26 +19,48 @@ test.beforeEach(async ({ page }) => {
 
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 
-test('settings: every part opens, and a change saves by itself and says so', async ({ page }) => {
+// Noam 2026-12-11: "בהגדרות הייתי מעדיף שיהיו קטגוריות שכאילו מעבירים לאזור של ההגדרות הרלוונטי".
+test('settings is a list of categories, each opens its own screen and back returns to the list', async ({ page }) => {
   await page.goto('/questions#more');
   await page.locator('#s-more a[href="#settings"]').click();
-  for (const part of await page.locator('#s-settings details').all()) {
-    await part.locator('summary').click();
+  const menu = page.locator('#settings-menu');
+  const links = await menu.locator('a[href^="#settings/"]').all();
+  expect(links.length).toBe(await page.locator('#s-settings .part').count());
+  for (const link of links) {
+    const title = await link.locator('.k').textContent();
+    await link.click();
+    await expect(menu).toBeHidden();
+    await expect(page.locator('#s-settings .part:visible')).toHaveCount(1);
+    await expect(page.locator('#settings-title')).toHaveText(title);
     expect(await sideways(page)).toBe(false);
+    await page.goBack();
+    await expect(menu).toBeVisible();
+    await expect(page.locator('#s-settings .part:visible')).toHaveCount(0);
   }
+  await links[0].click();
+  await page.locator('#settings-back').click();
+  await expect(menu).toBeVisible();
+  await page.locator('#settings-back').click();
+  await expect(page.locator('#s-more')).toBeVisible();
+  await page.goto('/questions#settings/nothing-here');
+  await expect(menu).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('חסר טקסט');
+});
+
+test('a change in settings saves and says so', async ({ page }) => {
+  await page.goto('/questions#settings/features');
   await page.locator('[data-key="roundup"] label').last().click();
   await expect(page.locator('#toast')).toContainText('פועל');
   expect(sent.pop()).toEqual({ path: '/api/phone/feature', body: { key: 'roundup', state: 'main' } });
+  await page.goto('/questions#settings/points');
   await page.locator('#s-settings input[name=prompt_reply]').fill('4');
-  await page.locator('#s-settings form').first().getByRole('button').click();
-  await expect.poll(() => sent.at(-1).body.prompt_reply).toBe(4);
+  await page.locator('#s-settings .part:visible').getByRole('button').click();
+  await expect.poll(() => sent.at(-1)?.body.prompt_reply).toBe(4);
+  await page.goto('/questions#settings/quiet');
   await page.locator('#s-settings input[name=date]').fill('2099-01-02');
   await page.locator('#s-settings input[name=name]').fill('יום בדיקה');
-  await page.locator('#s-settings form').last().getByRole('button').click();
+  await page.locator('#s-settings .part:visible form').getByRole('button').click();
   await expect(page.locator('#quiet-list')).toContainText('יום בדיקה');
-  await expect(page.locator('body')).not.toContainText('חסר טקסט');
-  await page.goBack();
-  await expect(page.locator('#s-more')).toBeVisible();
 });
 
 test('a change that was not saved goes back and says so', async ({ page }) => {
