@@ -96,9 +96,11 @@ reviewer_ids: []
 # WhatsApp button, before older proven Telegram questions.
 whatsapp_source: true
 
-# Where approved questions go: "test" (Sherlocks Den, for the trial) or "main".
+# Where approved questions go: "main" or "test" (Botsons Den, the test group).
 # In "main" each question goes to its topic's channel.
-target_group: test
+# Operator 2026-12-14: the trial is over. Questions he approves in the app go to the
+# real group; nothing he approves may land in the test group, which he never reads.
+target_group: main
 
 # With send_if_untouched on: how long before its slot an untouched question is approved.
 untouched_lead_minutes: 30
