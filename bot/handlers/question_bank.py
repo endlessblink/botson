@@ -58,6 +58,15 @@ def _topics() -> dict[str, int]:
     return out
 
 
+def sendable_topics(topics: dict[str, int], verified: dict[int, str]) -> dict[str, int]:
+    """Only topics the send guard accepts in the main group. A question written for a
+    topic that no longer exists (singles, 59, on 14.12) would be refused when its slot
+    comes. With no verified list at all, keep every topic rather than write nothing."""
+    if not verified:
+        return dict(topics)
+    return {key: tid for key, tid in topics.items() if tid in verified}
+
+
 async def _topic_names(db: Database) -> dict[int, str]:
     try:
         rows = await db.get_verified_forum_topics()
@@ -156,8 +165,8 @@ async def _build_rows(db: Database, cfg: dict, slots, week: str, today, *, count
     from ..utils.operator_anchors import render_anchor_block, render_learned_rules_block
     from ..utils.quality_rules import load_quality_rules_short
 
-    topics = _topics()
     names = await _topic_names(db)
+    topics = sendable_topics(_topics(), names)
     since = (today - timedelta(days=int(cfg.get("lookback_days") or 0))).isoformat()
     history = await qb.sent_question_history(db, since=since, exclude_user_ids=ADMIN_IDS)
     scores = [s for s in qb.topic_scores(history, topics)]

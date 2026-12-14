@@ -43,5 +43,16 @@ class ShippedTargetGroupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((row["target_group"], row["channel_topic_id"]), ("main", 54))
 
 
+class SendableTopicsTests(unittest.TestCase):
+    def test_a_topic_missing_from_the_verified_list_gets_no_questions(self):
+        from bot.handlers.question_bank import sendable_topics
+        got = sendable_topics({"movies": 54, "singles": 59}, {54: "movies"})
+        self.assertEqual(got, {"movies": 54})
+
+    def test_no_verified_list_keeps_every_topic(self):
+        from bot.handlers.question_bank import sendable_topics
+        self.assertEqual(sendable_topics({"movies": 54}, {}), {"movies": 54})
+
+
 if __name__ == "__main__":
     unittest.main()
