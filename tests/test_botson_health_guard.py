@@ -320,6 +320,7 @@ class BotsonHealthGuardTests(unittest.TestCase):
             state_file = Path(td) / "state.json"
             result = self._result("ok")
             result["mode"] = "weekly-full"
+            result["checks"].append({"name": "weekly_smoke", "status": "ok", "detail": "", "data": None, "duration_s": 0.0})
 
             guard.handle_alerts(result, _args(state_file=str(state_file), alerts=False))
 
@@ -357,6 +358,14 @@ class BotsonHealthGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             state_file = Path(td) / "state.json"
             guard.handle_alerts(self._weekly_degraded_result(smoke_status="fail"),
+                                _args(state_file=str(state_file), alerts=False))
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertNotIn("weekly-full", state.get("last_success_by_mode", {}))
+
+    def test_skipped_weekly_smoke_is_not_recorded_as_success(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_file = Path(td) / "state.json"
+            guard.handle_alerts(self._weekly_degraded_result(smoke_status="warn"),
                                 _args(state_file=str(state_file), alerts=False))
             state = json.loads(state_file.read_text(encoding="utf-8"))
             self.assertNotIn("weekly-full", state.get("last_success_by_mode", {}))

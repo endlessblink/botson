@@ -945,7 +945,10 @@ def handle_alerts(result: dict, args: argparse.Namespace) -> dict:
     # T-203: a run with warnings but no failed check still counts as that mode's success.
     # A weekly run always warns (coverage, and the freshness check itself once overdue),
     # so requiring zero warnings meant the weekly success could never be recorded again.
-    if result.get("ok") and status != "failed":
+    smoke_ran = result.get("mode") != "weekly-full" or any(
+        c.get("name") == "weekly_smoke" and c.get("status") == "ok" for c in result.get("checks") or []
+    )
+    if result.get("ok") and status != "failed" and smoke_ran:
         successes = state.get("last_success_by_mode") if isinstance(state.get("last_success_by_mode"), dict) else {}
         successes[str(result.get("mode") or "unknown")] = now.isoformat()
         state["last_success_by_mode"] = successes
