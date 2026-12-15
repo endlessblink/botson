@@ -942,7 +942,10 @@ def handle_alerts(result: dict, args: argparse.Namespace) -> dict:
         "last_fingerprint": fingerprint,
         "last_result_at": now.isoformat(),
     })
-    if status == "ok":
+    # T-203: a run with warnings but no failed check still counts as that mode's success.
+    # A weekly run always warns (coverage, and the freshness check itself once overdue),
+    # so requiring zero warnings meant the weekly success could never be recorded again.
+    if result.get("ok") and status != "failed":
         successes = state.get("last_success_by_mode") if isinstance(state.get("last_success_by_mode"), dict) else {}
         successes[str(result.get("mode") or "unknown")] = now.isoformat()
         state["last_success_by_mode"] = successes
