@@ -320,12 +320,55 @@ class BotsonHealthGuardTests(unittest.TestCase):
             state_file = Path(td) / "state.json"
             result = self._result("ok")
             result["mode"] = "weekly-full"
+            result["checks"].append({"name": "weekly_smoke", "status": "ok", "detail": "", "data": None, "duration_s": 0.0})
 
             guard.handle_alerts(result, _args(state_file=str(state_file), alerts=False))
 
             state = json.loads(state_file.read_text(encoding="utf-8"))
             self.assertIn("first_seen_at", state)
             self.assertIn("weekly-full", state["last_success_by_mode"])
+
+    def _weekly_degraded_result(self, *, smoke_status: str) -> dict:
+        # T-203: a weekly run always carries warnings (schedule coverage, and the freshness
+        # check itself once the last weekly success is old). Passing tests and smoke must
+        # still count as a weekly success, or the freshness warning can never clear.
+        checks = [
+            {"name": "coverage", "status": "warn", "detail": "no digest rows", "data": None, "duration_s": 0.0},
+            {"name": "weekly_smoke_freshness", "status": "warn", "detail": "159.8d old", "data": None, "duration_s": 0.0},
+            {"name": "weekly_pytest", "status": "ok", "detail": "", "data": None, "duration_s": 0.0},
+            {"name": "weekly_smoke", "status": smoke_status, "detail": "", "data": None, "duration_s": 0.0},
+        ]
+        failed = any(c["status"] == "fail" for c in checks)
+        return {
+            "status": "failed" if failed else "degraded",
+            "ok": not failed,
+            "mode": "weekly-full",
+            "checks": checks,
+        }
+
+    def test_weekly_success_recorded_despite_warnings(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_file = Path(td) / "state.json"
+            guard.handle_alerts(self._weekly_degraded_result(smoke_status="ok"),
+                                _args(state_file=str(state_file), alerts=False))
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertIn("weekly-full", state.get("last_success_by_mode", {}))
+
+    def test_failed_weekly_run_is_not_recorded_as_success(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_file = Path(td) / "state.json"
+            guard.handle_alerts(self._weekly_degraded_result(smoke_status="fail"),
+                                _args(state_file=str(state_file), alerts=False))
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertNotIn("weekly-full", state.get("last_success_by_mode", {}))
+
+    def test_skipped_weekly_smoke_is_not_recorded_as_success(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_file = Path(td) / "state.json"
+            guard.handle_alerts(self._weekly_degraded_result(smoke_status="warn"),
+                                _args(state_file=str(state_file), alerts=False))
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertNotIn("weekly-full", state.get("last_success_by_mode", {}))
 
     def test_daily_generation_health_is_provider_only(self):
         args = SimpleNamespace(
