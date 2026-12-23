@@ -188,7 +188,11 @@ def test_asking_again_within_three_days_points_at_the_posted_picture(tmp_path):
     run(tmp_path, body)
 
 
-def test_a_new_event_or_another_month_makes_a_fresh_post_inside_the_days(tmp_path):
+@pytest.mark.parametrize("today", [5, 25])  # the event is on the 15th: still ahead, or over
+def test_a_new_event_or_another_month_makes_a_fresh_post_inside_the_days(tmp_path, monkeypatch, today):
+    real_now = events_calendar.local_now
+    monkeypatch.setattr(events_calendar, "local_now", lambda: real_now().replace(day=today))
+
     async def body(db):
         c = ctx(db)
         await cr.handle_calendar_words(update('לו"ז', message_id=50), c)
@@ -197,7 +201,9 @@ def test_a_new_event_or_another_month_makes_a_fresh_post_inside_the_days(tmp_pat
         assert len(c.bot.photos) == 2, "the earlier picture misses the new event"
         await cr.handle_calendar_words(update('לו"ז לחודש הבא', message_id=52), c)
         assert len(c.bot.photos) == 3
-        assert c.bot.photos[-1]["caption"] == cs.caption(cs.month_for(True))
+        # The nearest events are listed whatever month is shown, so before the 15th the new event is in this caption too.
+        assert c.bot.photos[-1]["caption"] == cs.caption(cs.month_for(True), await cs.upcoming_events(db))
+        assert ("ערב בדיקה" in c.bot.photos[-1]["caption"]) == (today < 15)
         await cr.handle_calendar_words(update('לו"ז לחודש הבא', message_id=53), c)
         assert len(c.bot.photos) == 3, "same month, nothing new: pointed at it"
     run(tmp_path, body)

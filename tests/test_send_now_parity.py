@@ -191,7 +191,7 @@ class ParityHandlerSelectionTests(_ParityBase):
         h_sn.assert_awaited_once()
 
     async def test_plain_text_calls_send_message_helper_on_both_paths(self):
-        sched_id = await self._seed(message_type="custom", text="plain A")
+        sched_id = await self._seed(message_type="custom", text="הודעה ראשונה לקבוצה")
         sent = SimpleNamespace(message_id=701)
         with patch.object(cal, "send_message_with_optional_cover", new=AsyncMock(return_value=sent)) as h_sched, \
              patch("telegram.Bot", return_value=SimpleNamespace()):
@@ -200,7 +200,7 @@ class ParityHandlerSelectionTests(_ParityBase):
         h_sched.assert_awaited_once()
 
         sn_id = await self._seed(
-            message_type="custom", text="plain B", target_group="main", status="draft",
+            message_type="custom", text="הודעה שנייה לקבוצה", target_group="main", status="draft",
         )
         with patch("bot.handlers.calendar.send_message_with_optional_cover",
                    new=AsyncMock(return_value=SimpleNamespace(message_id=702))) as h_sn:
@@ -210,7 +210,7 @@ class ParityHandlerSelectionTests(_ParityBase):
 
     async def test_poll_with_valid_options_calls_send_poll_on_both_paths(self):
         opts = json.dumps(["א", "ב", "ג"])
-        sched_id = await self._seed(message_type="poll", text="poll A", poll_options=opts)
+        sched_id = await self._seed(message_type="poll", text="איזה משחק פותחים הערב?", poll_options=opts)
         with patch.object(cal, "send_poll_message",
                           new=AsyncMock(return_value=SimpleNamespace(message_id=801))) as h_sched, \
              patch.object(cal, "send_message_with_optional_cover", new=AsyncMock()) as h_text, \
@@ -220,7 +220,7 @@ class ParityHandlerSelectionTests(_ParityBase):
         h_text.assert_not_called()
 
         sn_id = await self._seed(
-            message_type="poll", text="poll B", poll_options=opts,
+            message_type="poll", text="איזה משחק פותחים מחר?", poll_options=opts,
             target_group="main", status="draft",
         )
         with patch("bot.handlers.calendar.send_poll_message",
