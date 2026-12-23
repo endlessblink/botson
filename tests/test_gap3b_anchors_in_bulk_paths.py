@@ -81,8 +81,12 @@ def test_materializer_prompt_includes_anchor_block(prefs_with_anchors, monkeypat
         # with anchors, not the gate verdict.
         return '{"text":"שאלה לבדיקה בלבד שלא נכשלת בפילטר."}'
 
+    from unittest.mock import AsyncMock
+
     from bot.scheduler import materializer as mat
     monkeypatch.setattr(mat, "_generate_with_claude", _fake_generate)
+    # The semantic reviewer shares the provider; keep its prompt out of `captured`.
+    monkeypatch.setattr(mat, "review_conversation", AsyncMock(return_value=(True, "accepted")))
 
     async def _run():
         await mat._generate_fresh_text(

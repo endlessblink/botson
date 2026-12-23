@@ -20,6 +20,10 @@ class BotsonContextGroundingReplayTests(unittest.IsolatedAsyncioTestCase):
                 ]),
             ),
             patch.object(materializer, "_quality_gate_candidates", return_value=2),
+            # Isolate the freshness gate under test from the semantic provider.
+            patch.object(
+                materializer, "review_conversation", new=AsyncMock(return_value=(True, "accepted")),
+            ),
         ):
             text = await materializer._generate_fresh_text(
                 "discussion",

@@ -188,7 +188,9 @@ def test_asking_again_within_three_days_points_at_the_posted_picture(tmp_path):
     run(tmp_path, body)
 
 
-def test_a_new_event_or_another_month_makes_a_fresh_post_inside_the_days(tmp_path):
+def test_a_new_event_or_another_month_makes_a_fresh_post_inside_the_days(tmp_path, fixed_now):
+    # Pinned clock: the event lands on the 15th, so on the real 1st-15th it is
+    # still upcoming and the caption gains a "next up" list this test is not about.
     async def body(db):
         c = ctx(db)
         await cr.handle_calendar_words(update('לו"ז', message_id=50), c)

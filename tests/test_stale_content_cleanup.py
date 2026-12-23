@@ -2,8 +2,15 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from scripts import cleanup_stale_scheduled_content as cleanup
 from scripts.cleanup_stale_scheduled_content import cancel_rows, find_stale_rows, mutate_rows
+
+# The live prompt pools are retired and must stay empty
+# (tests/test_retired_conversation_pools.py), so the static-example check is
+# exercised against an explicit source example instead of the config files.
+STATIC_EXAMPLE = "בוקר טוב 🌞 מה הדבר הקטן שאם תסיימו היום יפנה לכם אוויר בראש?"
 
 
 SCHEMA = """
@@ -24,6 +31,11 @@ CREATE TABLE scheduled_messages (
 
 
 class StaleContentCleanupTests(unittest.TestCase):
+    def setUp(self):
+        examples = patch.object(cleanup, "load_source_examples", return_value={STATIC_EXAMPLE})
+        examples.start()
+        self.addCleanup(examples.stop)
+
     def _db(self):
         tmp = tempfile.TemporaryDirectory()
         path = Path(tmp.name) / "bot.db"
@@ -59,10 +71,9 @@ class StaleContentCleanupTests(unittest.TestCase):
                     "ai-fill",
                 ),
                 (
-                    # Verbatim echo of a current `prompts.yaml:morning` pool
-                    # item — the static-example check should catch it. Kept
-                    # in sync with the live pool; refresh if the pool rotates.
-                    "בוקר טוב 🌞 מה הדבר הקטן שאם תסיימו היום יפנה לכם אוויר בראש?",
+                    # Verbatim echo of a static source example — the
+                    # static-example check should catch it.
+                    STATIC_EXAMPLE,
                     "morning",
                     "2099-01-02",
                     "09:00",

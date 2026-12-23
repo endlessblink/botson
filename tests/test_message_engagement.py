@@ -38,7 +38,9 @@ def _make_update(
     """Build a minimal Update with .message_reaction shaped like PTB's payload."""
     payload = SimpleNamespace(
         message_id=telegram_message_id,
-        user=SimpleNamespace(id=user_id),
+        # A real PTB User always carries username/full_name; the handler
+        # records the reactor as a chat member before counting the reaction.
+        user=SimpleNamespace(id=user_id, username=f"user{user_id}", full_name=f"User {user_id}"),
         chat=SimpleNamespace(id=-1003747545764),
         new_reaction=new_reaction,
         old_reaction=old_reaction,
