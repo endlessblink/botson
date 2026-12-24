@@ -80,6 +80,13 @@ else
   sudo -u "$SERVICE_USER" -H git log --oneline "${BEFORE}..${AFTER}" | sed 's/^/  /'
   echo
   echo "=== Applying (git reset --hard origin/main) ==="
+  # The reset would erase code edited here by hand; only the two settings files are carried over.
+  EDITED=$(sudo -u "$SERVICE_USER" -H git diff --name-only HEAD -- . ':!config/settings.yaml' ':!config/community_participation.yaml')
+  if [ -n "$EDITED" ]; then
+    echo "Stopped: edited by hand on the server: $EDITED"
+    exit 1
+  fi
+  [ -z "${DEPLOY_KEEP:-}" ] || touch "$DEPLOY_KEEP/resetting"
   sudo -u "$SERVICE_USER" -H git reset --hard origin/main --quiet
 
   REQUIREMENTS_AFTER=$(sha256sum requirements.txt | cut -d' ' -f1)

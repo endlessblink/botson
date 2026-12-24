@@ -20,10 +20,14 @@ as_bot() { sudo -u botson -H "$@"; }
 pids() { systemctl show -p MainPID --value botson botson-dashboard | tr '\n' ' '; }
 
 check() {
-  local edited games
+  local edited extra games
   [ "$(g rev-parse HEAD)" = "$LIVE" ] || refuse "the folder is on another commit than the bot that runs"
   edited=$(g status --porcelain --untracked-files=no | cut -c4- | grep -vxF "$(printf '%s\n' "${SETTINGS[@]}")" || true)
   [ -z "$edited" ] || refuse "edited by hand on the server: $edited"
+  # Ignored files count too. Not code: locks, and the copies that people and earlier deploys left (.bak, .before-deploy).
+  extra=$(g ls-files --others -- bot dashboard scripts config services deploy ':(glob)*.py' ':(glob)*.sh' \
+    | grep -vE '(^|/)(__pycache__|node_modules)/|\.lock$|\.bak|\.before-deploy-' || true)
+  [ -z "$extra" ] || refuse "code only the server has: $extra"
   systemctl is-active --quiet botson && systemctl is-active --quiet botson-dashboard || refuse "a service is already down"
   # A game lives in the bot's memory: a restart in the middle ends it without a winner.
   games=$(.venv/bin/python -c 'import sqlite3, sys
@@ -60,7 +64,10 @@ back() {
   since=$(date '+%Y-%m-%d %H:%M:%S')
   exec 9<>config/.weekly-checkin.lock 8<>config/community_participation.lock
   flock -w 60 9; flock -w 60 8
-  if [ -e "$KEEP/applied" ]; then   # the new version ran: also keep what people changed since
+  g diff HEAD > "$KEEP/code-when-going-back.patch"   # whatever was edited meanwhile is kept, for a person
+  if [ ! -e "$KEEP/resetting" ]; then
+    echo "botson: the folder was not touched"
+  elif [ -e "$KEEP/applied" ]; then   # the new version ran: also keep what people changed since
     .venv/bin/python scripts/preserve_settings.py save "$KEEP/changes"
     g diff --quiet HEAD -- "${SETTINGS[1]}" || cp -p "${SETTINGS[1]}" "$KEEP/participation-now"
     as_bot git reset --hard --quiet "$LIVE"
@@ -99,6 +106,8 @@ copy = sqlite3.connect(sys.argv[1]); sqlite3.connect("file:data/bot.db?mode=ro",
 sys.exit(copy.execute("PRAGMA quick_check").fetchone()[0] != "ok")' "$KEEP/bot.db" || refuse "the copy of the database is not readable"
 echo "botson: database copied to $KEEP"
 
+# The fetch and the copy took a while. deploy.sh looks once more, right before it resets the folder.
+check
 PIDS=$(pids) SINCE=$(date '+%Y-%m-%d %H:%M:%S')
 trap 'back; exit 1' EXIT
 trap 'exit 1' HUP INT TERM

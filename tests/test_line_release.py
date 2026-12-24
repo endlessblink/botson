@@ -194,6 +194,45 @@ def test_refuses_to_write_over_a_file_only_the_server_has(server):
     assert server.head() == server.v1
 
 
+def test_refuses_code_only_the_server_has_and_ignores_its_copies(server):
+    v2 = server.commit({"app.py": "2\n"})
+    (server.srv / "config/settings.yaml..bak").write_text("old\n")
+    assert server.release(v2, "--check")[0] == 0
+    (server.srv / "hotfix.py").write_text("SECRET = 1\n")
+    code, out = server.release(v2)
+    assert code == 1
+    assert "code only the server has: hotfix.py" in out
+    assert "SECRET" not in out
+    assert server.head() == server.v1
+
+
+def test_refuses_to_go_back_to_a_commit_without_the_live_one(server):
+    v2 = server.commit({"app.py": "2\n"})
+    assert server.release(v2)[0] == 0
+    server.git("reset", "-q", "--hard", server.v1)
+    code, out = server.release(server.commit({"app.py": "3\n"}))
+    assert code == 1
+    assert "is not part of" in out
+    assert server.live() == server.head() == v2
+
+
+@pytest.mark.parametrize("moment", ["while the database is copied", "right before the reset"])
+def test_an_edit_made_during_the_release_stops_it_and_stays(server, moment):
+    edit = f"echo BY_HAND >> {server.srv}/app.py"
+    files = {"app.py": "2\n"}
+    if moment == "right before the reset":
+        files["scripts/deploy.sh"] = (REPO / "scripts/deploy.sh").read_text().replace('echo "Commits to apply:"', edit, 1)
+    else:  # deploy.sh is never reached
+        python = server.srv / ".venv/bin/python"
+        python.write_text(python.read_text().replace("exec ", f'case "$*" in *backup*) {edit};; esac\nexec '))
+    code, out = server.release(server.commit(files))
+    assert code == 1, out
+    assert "edited by hand" in out
+    assert "BY_HAND" in (server.srv / "app.py").read_text()
+    assert server.head() == server.v1
+    assert not server.restarted()
+
+
 @pytest.mark.parametrize(("minutes", "status", "refused"), [
     (-30, "sent", True), (10, "scheduled", True), (-300, "sent", False), (90, "scheduled", False), (10, "cancelled", False)])
 def test_waits_for_a_game(server, minutes, status, refused):

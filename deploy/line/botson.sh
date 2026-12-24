@@ -32,6 +32,7 @@ refuse() { echo "release: REFUSED: $*" >&2; exit 1; }
 PROBE=$HERE/botson-live.sh; [ -f "$PROBE" ] || PROBE=$HERE/../live/botson-live.sh   # beside it here, in deploy/live/ on the line
 LIVE=$(bash "$PROBE" --host "$HOST") || refuse "the server does not say which commit is live"
 git cat-file -e "$LIVE^{commit}" 2>/dev/null || refuse "live $LIVE is not in this repository"
+git merge-base --is-ancestor "$LIVE" "$SHA" || refuse "live ${LIVE:0:8} is not part of ${SHA:0:8}; put it on main first"
 "${SSH[@]}" "bash -s check $SHA $LIVE" < "$HERE/botson-remote.sh" || refuse "nothing was changed; the reason is above"
 echo "release: live is ${LIVE:0:8}, exactly as in git; ${SHA:0:8} may go out"
 [ "$CHECK" = 0 ] || exit 0
