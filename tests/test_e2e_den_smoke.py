@@ -103,5 +103,32 @@ class DryRunBehaviorTests(unittest.TestCase):
         self.assertGreaterEqual(out.count(smoke.SMOKE_MARKER), 3)
 
 
+    def test_every_text_passes_the_quality_rule_that_send_now_applies(self):
+        # Every weekly run since the rule came failed with "no Hebrew": the probes were in English (T-203).
+        from bot.utils.freshness import freshness_rejection
+        for plan in smoke._default_plans():
+            if plan.message_type in {"custom", "poll"}:  # the types dashboard/app.py checks at send time
+                self.assertIsNone(freshness_rejection(plan.text, scheduled_date="2026-12-27"), plan.text)
+
+
+class SendTimeoutTests(unittest.TestCase):
+
+    def test_a_send_may_take_longer_than_the_other_calls(self):
+        # facts_tidbit took 24 s on 13.12 and was given up on at 30 s on 20.12 (T-203).
+        client, asked = smoke.DashboardClient("http://x"), {}
+
+        class Answer(io.BytesIO):
+            pass
+
+        def open_(req, timeout):
+            asked[req.get_method() + " " + req.selector] = timeout
+            return Answer(b'{"message_id": 1}' if req.get_method() == "POST" else b"[]")
+        client._opener.open = open_
+        client.send_now(5)
+        client.fetch_row(5, "2026-12-27")
+        self.assertGreaterEqual(asked["POST /api/calendar/5/send-now"], 90)
+        self.assertEqual(asked["GET /api/calendar?start=2026-12-27&end=2026-12-27"], 30)
+
+
 if __name__ == "__main__":
     unittest.main()
