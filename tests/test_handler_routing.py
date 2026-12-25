@@ -17,6 +17,7 @@ SEEDED_HANDLERS = {
     "weekly_leaderboard",
     "events_publish",
     "events_reminder",
+    "riddle_leaderboard",
 }
 
 
