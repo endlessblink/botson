@@ -75,7 +75,8 @@ def test_materializer_prompt_includes_anchor_block(prefs_with_anchors, monkeypat
     captured: dict = {}
 
     async def _fake_generate(prompt: str) -> str:
-        captured["prompt"] = prompt
+        # The first call writes the text; the later ones are the reviewer reading it.
+        captured.setdefault("prompt", prompt)
         # Return a syntactically-valid output that the freshness gate will
         # accept-ish; the test only cares that the prompt was assembled
         # with anchors, not the gate verdict.

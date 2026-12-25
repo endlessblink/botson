@@ -2,6 +2,9 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import yaml
 
 from scripts.cleanup_stale_scheduled_content import cancel_rows, find_stale_rows, mutate_rows
 
@@ -23,7 +26,21 @@ CREATE TABLE scheduled_messages (
 """
 
 
+POOL_ITEM = "בוקר טוב 🌞 מה הדבר הקטן שאם תסיימו היום יפנה לכם אוויר בראש?"
+
+
 class StaleContentCleanupTests(unittest.TestCase):
+    def setUp(self):
+        # A pool of its own: the real morning pool was emptied on purpose (2026-09-08), and its content is not this test's.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        config = Path(tmp.name) / "config"
+        config.mkdir()
+        (config / "prompts.yaml").write_text(yaml.safe_dump({"morning": [POOL_ITEM]}, allow_unicode=True), encoding="utf-8")
+        repo = patch("scripts.cleanup_stale_scheduled_content.REPO", Path(tmp.name))
+        repo.start()
+        self.addCleanup(repo.stop)
+
     def _db(self):
         tmp = tempfile.TemporaryDirectory()
         path = Path(tmp.name) / "bot.db"
@@ -59,10 +76,8 @@ class StaleContentCleanupTests(unittest.TestCase):
                     "ai-fill",
                 ),
                 (
-                    # Verbatim echo of a current `prompts.yaml:morning` pool
-                    # item — the static-example check should catch it. Kept
-                    # in sync with the live pool; refresh if the pool rotates.
-                    "בוקר טוב 🌞 מה הדבר הקטן שאם תסיימו היום יפנה לכם אוויר בראש?",
+                    # Verbatim echo of a pool item (setUp) — the static-example check should catch it.
+                    POOL_ITEM,
                     "morning",
                     "2099-01-02",
                     "09:00",
