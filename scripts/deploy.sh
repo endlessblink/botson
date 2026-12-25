@@ -34,6 +34,23 @@ if [ -n "${DEPLOY_EXPECTED_SHA:-}" ] && [ "$AFTER" != "$DEPLOY_EXPECTED_SHA" ]; 
   exit 1
 fi
 
+# By hand, a new version may only add to what is live. The Assembly Line has made these checks itself (deploy/line/), and
+# starting the same version again needs none.
+if [ -z "${DEPLOY_EXPECTED_SHA:-}" ] && [ "$BEFORE" != "$AFTER" ]; then
+  refuse() { echo "Refused, nothing was changed: $*. Open a pull request; the Assembly Line releases it."; exit 1; }
+  as_bot() { sudo -u "$SERVICE_USER" -H git "$@"; }
+  RUNS=$(head -1 data/bot.version 2>/dev/null | grep -xE '[0-9a-f]{7,40}' || true)
+  RUNS=$(as_bot rev-parse --quiet --verify "${RUNS:-none}^{commit}") || refuse "the server does not say which commit runs"
+  for live in "$BEFORE" "$RUNS"; do
+    as_bot merge-base --is-ancestor "$live" "$AFTER" || refuse "live commit ${live:0:8} is not part of ${AFTER:0:8}"
+  done
+  # what the reset would write over: edited files, and files that only the server has
+  MINE=$(as_bot diff --name-only HEAD -- . ':!config/settings.yaml' ':!config/community_participation.yaml'
+    LC_ALL=C comm -12 <(as_bot ls-files --others | LC_ALL=C sort) <(as_bot ls-tree -r --name-only "$AFTER" | LC_ALL=C sort)) \
+    || refuse "the server's files could not be compared"
+  [ -z "$MINE" ] || refuse "changed by hand on the server: $(echo $MINE)"
+fi
+
 # The versioned weekly configuration is runtime state shared by the dashboard,
 # agent API and self-service. Keep it in the same canonical settings file across
 # code resets. Its lock also prevents losing an in-flight opt-out during deploy.

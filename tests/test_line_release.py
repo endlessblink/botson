@@ -281,3 +281,69 @@ def test_check_changes_nothing_and_only_limits_the_release(server):
     assert not list((server.tmp / "runs").iterdir())
     assert server.head() == server.v1
     assert server.release(v2, "--only", v2)[0] == 0
+
+
+# scripts/deploy.sh run by hand on the server, as CLAUDE.md describes it: it may only add to what is live.
+def by_hand(server):
+    done = subprocess.run(["bash", server.srv / "scripts/deploy.sh"], cwd=server.srv, capture_output=True, text=True, timeout=60,
+                          env={**server.env, "SKIP_HARDCODED_GUARDIAN": "1"})
+    return done.returncode, done.stdout + done.stderr
+
+
+def refused_by_hand(server, reason):
+    before, settings = server.head(), server.settings()
+    code, out = by_hand(server)
+    assert code == 1, out
+    assert reason in out and "Assembly Line" in out, out
+    assert server.head() == before and server.settings() == settings and not server.restarted()
+    assert not list((server.srv / "config").glob("*.lock")), "refused before it touched anything"
+
+
+def test_by_hand_goes_out_when_everything_live_is_in_it(server):
+    v2 = server.commit({"app.py": "2\n"})
+    code, out = by_hand(server)
+    assert code == 0, out
+    assert server.head() == v2 and server.restarted()
+
+
+def test_by_hand_refuses_when_the_live_commit_is_not_in_main(server):
+    (server.srv / "app.py").write_text("only here\n")
+    subprocess.run(["git", "commit", "-qam", "x"], cwd=server.srv, check=True, env=server.env)
+    (server.srv / "data/bot.version").write_text(server.head()[:7] + "\n")
+    server.commit({"app.py": "2\n"})
+    refused_by_hand(server, "is not part of")
+
+
+def test_by_hand_refuses_when_the_running_bot_is_on_a_commit_that_is_not_in_main(server):
+    server.git("checkout", "-qb", "other")
+    other = server.commit({"app.py": "other\n"})
+    server.git("checkout", "-q", "main")
+    server.commit({"app.py": "2\n"})
+    subprocess.run(["git", "fetch", "-q", "origin", "other"], cwd=server.srv, check=True, env=server.env)
+    (server.srv / "data/bot.version").write_text(other[:7] + "\n")
+    refused_by_hand(server, "is not part of")
+
+
+@pytest.mark.parametrize("version", [None, "", "unknown\n"])
+def test_by_hand_refuses_when_it_cannot_tell_what_runs(server, version):
+    server.commit({"app.py": "2\n"})
+    record = server.srv / "data/bot.version"
+    record.unlink() if version is None else record.write_text(version)
+    refused_by_hand(server, "does not say which commit runs")
+
+
+def test_by_hand_refuses_edited_code_and_a_file_only_the_server_has(server):
+    server.commit({"app.py": "2\n", "new.py": "from git\n"})
+    (server.srv / "new.py").write_text("only here\n")
+    refused_by_hand(server, "new.py")
+    (server.srv / "new.py").unlink()
+    (server.srv / "app.py").write_text("edited here\n")
+    refused_by_hand(server, "app.py")
+
+
+def test_by_hand_the_same_version_can_always_be_started_again(server):
+    (server.srv / "app.py").write_text("edited here\n")
+    (server.srv / "data/bot.version").unlink()
+    code, out = by_hand(server)
+    assert code == 0, out
+    assert server.restarted() and (server.srv / "app.py").read_text() == "edited here\n"
