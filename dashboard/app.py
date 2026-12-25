@@ -2000,6 +2000,17 @@ async def question_bank_action(request: Request, db: Database = Depends(get_db))
         raise HTTPException(status_code=409, detail=result.get("error") or "not applied")
     # Few ready questions left: the bot writes fresh spares in the background.
     _question_bank_refill_if_low(await qbank.spare_count(db), qbank.config())
+    # When something else happened than what the button says, the page tells it in words.
+    copy = load_copy_block("question_bank", default={}) or {}
+    from bot.utils import publishing_view
+
+    if result.get("moved"):
+        day, time_s = result["moved"]
+        today = datetime.now(ZoneInfo("Asia/Jerusalem")).date()
+        return {"ok": True, "note": publishing_view._t(
+            copy, "page_slot_moved", day=publishing_view._day(copy, day, today), time=str(time_s)[:5])}
+    if action == "swap" and not result.get("replacement"):
+        return {"ok": True, "note": publishing_view._t(copy, "page_swap_empty")}
     return {"ok": True}
 
 
@@ -16289,6 +16300,14 @@ async def delete_calendar_item(msg_id: int, request: Request, db: Database = Dep
     replay = await _begin_agent_api_action(request, db)
     if replay is not None:
         return replay
+
+    # The phone page asks for this: it may have been open since before the post went out.
+    if request.query_params.get("unsent_only"):
+        from bot.utils.question_bank import OUT_ALREADY
+
+        post = await db.get_scheduled_message(msg_id)
+        if post and post["status"] in OUT_ALREADY:
+            raise HTTPException(status_code=409, detail="already_sent")
 
     await db.delete_scheduled_message(msg_id)
     for marker in (

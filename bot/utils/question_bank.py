@@ -23,6 +23,7 @@ import random
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from .config import load_yaml
 
@@ -537,7 +538,10 @@ async def whatsapp_pick(db) -> dict | None:
 # One implementation for every surface (Telegram cards, the dashboard review page).
 # None of these call a model.
 
+_TZ = ZoneInfo("Asia/Jerusalem")
 ACTIONS = ("approve", "edit", "swap", "whatsapp", "botson", "skip", "undo")
+# States of a scheduled post that cannot be taken back any more.
+OUT_ALREADY = frozenset({"sent"})
 
 
 async def record_feedback(db, row: dict, verdict: str, *, corrected: str | None = None,
@@ -667,8 +671,17 @@ async def _backup_into_slot(db, row: dict, cfg: dict | None = None) -> dict | No
     return await get(db, backup["id"])
 
 
+def slot_passed(row: dict) -> bool:
+    """True when the question's hour is over (or a minute away): the dispatcher would drop it as stale."""
+    try:
+        due = datetime.fromisoformat(f"{row['slot_date']}T{str(row['slot_time'])[:5]}").replace(tzinfo=_TZ)
+    except (KeyError, TypeError, ValueError):
+        return False
+    return due < datetime.now(_TZ) + timedelta(minutes=2)
+
+
 async def act(db, row_id: int, action: str, cfg: dict, *, text: str | None = None) -> dict:
-    """Apply one review action. Returns {"ok", "row", "replacement"?, "spare"?, "error"?}."""
+    """Apply one review action. Returns {"ok", "row", "replacement"?, "spare"?, "moved"?, "error"?}."""
     row = await get(db, row_id)
     if not row or action not in ACTIONS:
         return {"ok": False, "error": "unknown"}
@@ -686,6 +699,11 @@ async def act(db, row_id: int, action: str, cfg: dict, *, text: str | None = Non
         # Not posted yet: back to the pool, Botty will not get it.
         await set_status(db, row_id, "backup", slot_date=None, slot_time=None)
         return {"ok": True, "row": await get(db, row_id)}
+    if action in {"undo", "skip"} and row["status"] == "approved" and row.get("scheduled_msg_id"):
+        # A page that stayed open: the post may have gone out meanwhile, and that cannot be taken back.
+        post = await db.get_scheduled_message(int(row["scheduled_msg_id"]))
+        if post and post["status"] in OUT_ALREADY:
+            return {"ok": False, "error": "already_sent", "row": row}
     if action == "undo":
         if row["status"] == "approved" and row.get("scheduled_msg_id"):
             await db.update_scheduled_message(int(row["scheduled_msg_id"]), status="cancelled")
@@ -700,6 +718,16 @@ async def act(db, row_id: int, action: str, cfg: dict, *, text: str | None = Non
         return {"ok": True, "row": await get(db, row_id)}
     if row["status"] != "proposed":
         return {"ok": False, "error": "not_open", "row": row}
+    if action in {"approve", "edit"} and slot_passed(row):
+        # Its hour is over. It takes the next free day and waits there: nobody approved that time yet.
+        body = " ".join(str(text or "").split()) if action == "edit" else row["text"]
+        if not body:
+            return {"ok": False, "error": "empty", "row": row}
+        when = await free_slot(db, cfg, datetime.now(_TZ).date())
+        if not when:
+            return {"ok": False, "error": "no_free_day", "row": row}
+        await set_status(db, row_id, "proposed", slot_date=when[0], slot_time=when[1], text=body)
+        return {"ok": True, "row": await get(db, row_id), "moved": when}
     if action == "approve":
         await schedule(db, row, cfg)
         await record_feedback(db, row, "accepted")

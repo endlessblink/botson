@@ -337,7 +337,12 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     name = _TAP.get(action)
     result = await qb.act(db, row_id, name, cfg) if name else {"ok": False}
     if not result["ok"]:
-        await query.answer()
+        sent = result.get("error") == "already_sent"
+        await query.answer(_c("page_info_only") if sent else None, show_alert=sent)
+        return
+    if result.get("moved"):  # its hour is over: it waits on another day now
+        await query.answer(_c("page_slot_moved", day=_day_name(result["moved"][0]), time=result["moved"][1]), show_alert=True)
+        await show(result["row"], None, _card_buttons(row_id))
         return
     if result.get("spare"):
         await query.answer(_c("card_state_whatsapp"))
@@ -378,16 +383,23 @@ async def on_edit_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     text = " ".join(str(message.text or "").split())
     if not row or row["status"] != "proposed" or not text:
         return
-    await qb.act(db, row_id, "edit", cfg, text=text)
+    result = await qb.act(db, row_id, "edit", cfg, text=text)
+    if not result["ok"]:
+        await message.reply_text(_c("page_no_free_day" if result.get("error") == "no_free_day" else "page_error"))
+        return
+    moved = result.get("moved")
+    if moved:
+        row = result["row"]
     names = await _topic_names(db)
     try:
         await context.bot.edit_message_text(
             chat_id=card_chat, message_id=card_message,
-            text=_card_text({**row, "text": text}, names, "card_state_edited"), reply_markup=_undo_button(row_id),
+            text=_card_text({**row, "text": text}, names, None if moved else "card_state_edited"),
+            reply_markup=_card_buttons(row_id) if moved else _undo_button(row_id),
         )
     except Exception as error:  # noqa: BLE001
         logger.debug("question bank card edit after reply skipped: %s", error)
-    await message.reply_text(_c("edit_saved"))
+    await message.reply_text(_c("page_slot_moved", day=_day_name(moved[0]), time=moved[1]) if moved else _c("edit_saved"))
 
 
 _refilling = False

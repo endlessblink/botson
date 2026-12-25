@@ -102,6 +102,8 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
         elif status == "draft":
             item["state"], item["tone"] = _t(copy, "page_state_waiting"), "wait"
             item["when"] = f"{when_day} · {when_time}"
+            item["editable"] = m.get("message_type") in TEXT_TYPES
+            item["move"] = True
             item["actions"] = [
                 _action(copy, "publish", "calendar", "publish", primary=True, day=when_day, time=when_time),
                 _action(copy, "cancel", "calendar", "cancel"),

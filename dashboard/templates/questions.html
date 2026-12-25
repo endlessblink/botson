@@ -187,7 +187,7 @@
     {% if i.hook %}<p class="hook">{{ i.hook }}</p>{% endif %}
     <div class="acts">
       <p class="err" role="alert" hidden></p>
-      {% if i.editable %}<button type="button" class="line" onclick="openItem('{{ i.ref }}')">{{ icon('pen', 22) }}{{ c.page_edit_line or '[copy missing]' }}</button>{% endif %}
+      {% if i.editable %}<button type="button" class="line" onclick="openItem('{{ i.ref }}')">{{ icon('pen', 22) }}{{ (c.page_edit_draft if i.move else c.page_edit_line) or '[copy missing]' }}</button>{% endif %}
       <div class="pair">{% for a in i.quick if not a.primary %}<button type="button" onclick="quick(this, '{{ i.ref }}', '{{ a.key }}')">{{ icon(quick_icon.get(a.key, 'x')) }}{{ a.label }}</button>{% endfor %}</div>
       {% for a in i.quick if a.primary %}<button type="button" class="main" onclick="quick(this, '{{ i.ref }}', '{{ a.key }}')">{{ icon('check', 28) }}{{ a.label }}</button>{% endfor %}
     </div>
@@ -294,9 +294,10 @@
 
 <script>
 const ITEMS = {{ view['items']|tojson }};
-const COPY = {{ {'save': c.page_do_save_text, 'move': c.page_do_move, 'error': c.page_error, 'no_free_day': c.page_no_free_day, 'no_spare': c.page_no_spare, 'own_empty': c.page_own_empty, 'blocked': c.page_push_blocked, 'sent': c.page_push_sent, 'done': c.page_done or {}}|tojson }};
+const COPY = {{ {'save': c.page_do_save_text, 'move': c.page_do_move, 'error': c.page_error, 'no_free_day': c.page_no_free_day, 'no_spare': c.page_no_spare, 'already_sent': c.page_info_only, 'past_due': c.page_past, 'publish_moved': c.page_do_publish_moved, 'slot_clash': p.games_clash, 'own_empty': c.page_own_empty, 'blocked': c.page_push_blocked, 'sent': c.page_push_sent, 'done': c.page_done or {}}|tojson }};
 const SCREENS = ['home', 'waiting', 'events', 'week', 'write', 'more', 'settings', 'games'];
 let current = null;
+let note = ''; // what really happened, when it is not what the button says
 
 function el(id) { return document.getElementById(id); }
 function show(id, on) { el(id).hidden = !on; }
@@ -348,8 +349,8 @@ function openItem(ref) {
   show('sheet-move', !!item.move);
   el('sheet-error').textContent = '';
   const actions = [...item.actions];
-  if (item.editable && !isBank(item)) actions.unshift({key: 'save_text', label: COPY.save, endpoint: 'calendar', action: 'save_text', primary: true});
-  if (item.move) actions.splice(item.editable ? 1 : 0, 0, {key: 'move', label: COPY.move, endpoint: 'calendar', action: 'move', primary: !item.editable});
+  if (item.editable && !isBank(item)) actions.unshift({key: 'save_text', label: COPY.save, endpoint: 'calendar', action: 'save_text', primary: item.tone !== 'wait'});
+  if (item.move) actions.splice(item.editable ? 1 : 0, 0, {key: 'move', label: COPY.move, endpoint: 'calendar', action: 'move', primary: !item.editable && item.tone !== 'wait'});
   const box = el('sheet-actions');
   box.replaceChildren();
   for (const a of actions) {
@@ -358,10 +359,20 @@ function openItem(ref) {
     b.textContent = a.label;
     b.className = a.primary ? 'dark' : 'plain';
     b.onclick = () => run(a);
+    b.dataset.key = a.key;
     box.append(b);
   }
   el('sheet').showModal();
 }
+
+// The approve button names its time, so it must not keep the old one after another was picked.
+function whenChanged() {
+  const button = el('sheet-actions').querySelector('[data-key=publish]');
+  if (!button) return;
+  const same = el('sheet-date').value === current.date && el('sheet-time').value === current.time;
+  button.textContent = same ? current.actions.find(a => a.key === 'publish').label : COPY.publish_moved;
+}
+for (const id of ['sheet-date', 'sheet-time']) el(id).addEventListener('input', whenChanged);
 
 // What just happened is said in words on the next screen; a question can be taken back from there.
 function finish(a, item) {
@@ -369,6 +380,7 @@ function finish(a, item) {
   if (COPY.done[a.key]) sessionStorage.setItem('qDone', JSON.stringify({text: COPY.done[a.key], undo}));
   if (location.hash.startsWith('#waiting')) history.replaceState(null, '', deckNext());
   else if (location.hash.startsWith('#write/')) history.replaceState(null, '', '#write');
+  if (note) sessionStorage.setItem('qDone', JSON.stringify({text: note, undo: 0}));
   location.reload();
 }
 async function undoLast(button) {
@@ -429,16 +441,24 @@ async function send(a, text, item) {
       if (a.action === 'approve' && item.editable && text.trim() !== item.text.trim()) { body.action = 'edit'; body.text = text; }
       response = await fetch('/api/question-bank/action', json('POST', body));
     } else if (a.action === 'cancel') {
-      response = await fetch('/api/calendar/' + item.id, {method: 'DELETE'});
+      response = await fetch('/api/calendar/' + item.id + '?unsent_only=1', {method: 'DELETE'});
     } else {
       const body = a.action === 'save_text' ? {text}
         : a.action === 'move' ? {scheduled_date: el('sheet-date').value, scheduled_time: el('sheet-time').value}
         : {status: 'scheduled'};
+      // Approving from the open sheet also takes what was changed in it.
+      if (a.action === 'publish' && el('sheet').open) {
+        if (item.editable && text.trim() !== item.text.trim()) body.text = text;
+        if (el('sheet-date').value !== item.date) body.scheduled_date = el('sheet-date').value;
+        if (el('sheet-time').value !== item.time) body.scheduled_time = el('sheet-time').value;
+      }
       response = await fetch('/api/calendar/' + item.id, json('PUT', body));
     }
+    const data = await response.json().catch(() => ({}));
+    note = data.note || '';
     if (response.ok) return '';
-    const detail = (await response.json().catch(() => ({}))).detail;
-    return COPY[detail] && ['no_free_day', 'no_spare', 'own_empty'].includes(detail) ? COPY[detail]
+    const detail = data.detail && data.detail.error || data.detail;
+    return COPY[detail] && ['no_free_day', 'no_spare', 'own_empty', 'already_sent', 'past_due', 'slot_clash'].includes(detail) ? COPY[detail]
       : (typeof detail === 'string' && /[֐-׿]/.test(detail)) ? detail : COPY.error;
   } catch (_) {
     return COPY.error;
@@ -475,9 +495,10 @@ async function pushOn(button) {
 
 async function pushTest(button) {
   button.disabled = true;
-  const response = await fetch('/api/push/test', {method: 'POST'});
+  const response = await fetch('/api/push/test', {method: 'POST'}).catch(() => ({ok: false}));
   const data = response.ok ? await response.json() : {};
   button.textContent = data.ok ? COPY.sent : COPY.error;
+  button.disabled = !!data.ok;
 }
 pushState().catch(() => {});
 
