@@ -1773,7 +1773,7 @@ async def question_bank_page(request: Request, db: Database = Depends(get_db)):
     ) as cur:
         messages = [dict(r) for r in await cur.fetchall()]
     async with db._db.execute(
-        "SELECT * FROM question_bank WHERE status = 'whatsapp' "
+        "SELECT * FROM question_bank WHERE status IN ('whatsapp', 'wa_proposed') "
         "OR (status IN ('proposed', 'approved', 'rejected') AND slot_date >= ?)",
         (today.isoformat(),),
     ) as cur:
@@ -2100,6 +2100,12 @@ async def whatsapp_quiet_question(request: Request, db: Database = Depends(get_d
         # Proven Telegram questions ran out: next operator-approved bank question.
         pick = {"id": None, "repliers": 0, "text": bank[0]}
     else:
+        # Say so on the operator's phone; until 2026-12-25 this ended in a log line nobody reads.
+        from bot.utils import web_push
+
+        copy = load_copy_block("question_bank", default={}) or {}
+        await web_push.notify(db, str(copy.get("push_title") or "[copy missing]"),
+                              str(copy.get("push_whatsapp_empty") or "[copy missing]"))
         raise HTTPException(status_code=404, detail="no proven or bank question left for WhatsApp")
     # Vowel marks (niqqud) look odd in a WhatsApp chat; maqaf and punctuation stay.
     pick["text"] = re.sub("[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]", "", pick["text"])

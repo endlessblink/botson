@@ -95,6 +95,9 @@ reviewer_ids: []
 # Botty (WhatsApp quiet group) takes questions the operator sent there with the
 # WhatsApp button, before older proven Telegram questions.
 whatsapp_source: true
+# Fewer than this many questions approved or waiting for WhatsApp: ready spares are offered
+# for approval by themselves, with a phone notification (2026-12-25: the stock ran out silently).
+whatsapp_min_ready: 7
 
 # Where approved questions go: "main" or "test" (Botsons Den, the test group).
 # In "main" each question goes to its topic's channel.
