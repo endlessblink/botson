@@ -4,6 +4,7 @@ A stand-in ssh runs the server's commands here, against a fake server folder wit
 preserve_settings.py run. No test reaches a server or Telegram.
 """
 
+import fcntl
 import os
 import sqlite3
 import subprocess
@@ -66,6 +67,7 @@ class Server:
             (self.srv / ".venv/bin" / tool).chmod(0o755)
         (self.srv / "data").mkdir()
         self.sql("CREATE TABLE scheduled_messages (message_type TEXT, status TEXT, scheduled_date DATE, scheduled_time TIME)")
+        self.sql("CREATE TABLE emoji_puzzle_sessions (status TEXT, started_at TIMESTAMP)")
         # what people changed on the server
         (self.srv / "config/settings.yaml").write_text(yaml.safe_dump({"trivia": "off", "greeting": "old"}))
         (self.srv / "config/community_participation.yaml").write_text(yaml.safe_dump({"revision": 3}))
@@ -239,16 +241,42 @@ def test_waits_for_a_game(server, minutes, status, refused):
     at = datetime.now() + timedelta(minutes=minutes)
     server.sql(f"INSERT INTO scheduled_messages VALUES ('trivia_round', '{status}', '{at:%Y-%m-%d}', '{at:%H:%M}')")
     code, out = server.release(server.commit({"app.py": "2\n"}), "--check")
-    assert (code == 1) is refused, out
+    assert code == (75 if refused else 0), out
     assert ("a game is on" in out) is refused
+
+
+@pytest.mark.parametrize(("session", "log", "waits"), [
+    (("active", -7), "", True), (("completed", -7), "", False), (("active", -600), "", False),   # left open by a crash long ago
+    (None, "trivia_round: trigger launching round chat=1", True), (None, "trivia_round: handlers registered", False)])
+def test_waits_for_a_game_the_calendar_does_not_show(server, session, log, waits):
+    now = datetime.now()
+    if session:
+        server.sql(f"INSERT INTO emoji_puzzle_sessions VALUES ('{session[0]}', '{now + timedelta(minutes=session[1]):%Y-%m-%d %H:%M:%S}')")
+    if log:
+        with open(server.srv / "data/bot.log", "a") as f:
+            f.write(f"{now - timedelta(minutes=5):%Y-%m-%d %H:%M:%S},000 - bot - INFO - {log}\n")
+    code, out = server.release(server.commit({"app.py": "2\n"}))
+    assert code == (75 if waits else 0), out
+    assert (server.head() == server.v1) is waits
+    assert server.restarted() is not waits
+
+
+def test_waits_while_another_release_runs(server):
+    (server.tmp / "keep").mkdir()
+    with open(server.tmp / "keep/.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        code, out = server.release(server.commit({"app.py": "2\n"}))
+    assert code == 75, out
+    assert "another release is running; nothing was changed" in out
+    assert server.head() == server.v1 and not server.restarted()
 
 
 def test_check_changes_nothing_and_only_limits_the_release(server):
     v2 = server.commit({"app.py": "2\n"})
     assert server.release(v2, "--check")[0] == 0
     code, out = server.release(v2, "--only", server.v1)
-    assert code == 1
-    assert "REFUSED: only" in out
+    assert code == 75
+    assert "not now: only" in out
     assert not (server.tmp / "keep").exists()
     assert not list((server.tmp / "runs").iterdir())
     assert server.head() == server.v1

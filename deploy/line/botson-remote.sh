@@ -1,6 +1,6 @@
 #!/bin/bash
 # The server's half of Botson's release (sent by botson.sh). Never prints a setting or a secret, only names of files.
-#   botson-remote.sh check <sha> <live sha>   may it go out? changes nothing
+#   botson-remote.sh check <sha> <live sha>   may it go out? changes nothing (exit 75: not now, a game is on)
 #   botson-remote.sh go <sha> <live sha>      check again, copy the database and the settings, run deploy.sh beside this
 #                                             file, watch the bot, and put the previous version back if it is not healthy
 # Going back restores the code, the libraries and the settings. It does not restore the database: messages and points that
@@ -30,13 +30,18 @@ check() {
   [ -z "$extra" ] || refuse "code only the server has: $extra"
   systemctl is-active --quiet botson && systemctl is-active --quiet botson-dashboard || refuse "a service is already down"
   # A game lives in the bot's memory: a restart in the middle ends it without a winner.
+  # The calendar alone is not enough: a game started by hand is "cancelled" there (20.12, a puzzle game of 19 minutes). So also
+  # an open puzzle session, and a trivia round in the bot's log.
   games=$(.venv/bin/python -c 'import sqlite3, sys
-print(sqlite3.connect("file:data/bot.db?mode=ro", uri=True).execute(sys.argv[1]).fetchone()[0])' "SELECT count(*) FROM scheduled_messages
+print(sqlite3.connect("file:data/bot.db?mode=ro", uri=True).execute(sys.argv[1]).fetchone()[0])' "SELECT (SELECT count(*) FROM scheduled_messages
     WHERE message_type IN ('trivia_round', 'emoji_puzzle') AND status IN ('scheduled', 'sending', 'sent')
     AND datetime(scheduled_date || ' ' || scheduled_time)
-        BETWEEN datetime('now', 'localtime', '-120 minutes') AND datetime('now', 'localtime', '+20 minutes')") \
+        BETWEEN datetime('now', 'localtime', '-120 minutes') AND datetime('now', 'localtime', '+20 minutes'))
+    + (SELECT count(*) FROM emoji_puzzle_sessions WHERE status = 'active' AND started_at > datetime('now', 'localtime', '-120 minutes'))") \
     || refuse "the game calendar could not be read"
-  [ "$games" = 0 ] || refuse "a game is on, or starts within 20 minutes"
+  [ "$games" != 0 ] || games=$({ cat data/bot.log.1 data/bot.log 2>/dev/null || true; } \
+    | awk -v t="$(date -d '-120 minutes' '+%Y-%m-%d %H:%M:%S')" 'substr($0, 1, 19) >= t && /trivia_round: / && !/handlers registered/ {n++} END {print n + 0}')
+  [ "$games" = 0 ] || { echo "botson: a game is on, or starts within 20 minutes; the line asks again later"; exit 75; }
 }
 
 # systemd says "active" even while the supervisor restarts a bot that keeps crashing, so the bot's own words count:
@@ -94,7 +99,7 @@ check
 [ "$MODE" = go ] || exit 0
 
 umask 077; mkdir -p "$KEEP_BASE"
-exec 7> "$KEEP_BASE/.lock"; flock -n 7 || refuse "another release is running"
+exec 7> "$KEEP_BASE/.lock"; flock -n 7 || { echo "botson: another release is running; nothing was changed"; exit 75; }
 as_bot git fetch --quiet origin main
 [ "$(g rev-parse origin/main)" = "$SHA" ] || refuse "main is no longer ${SHA:0:8}"
 while IFS= read -r f; do
