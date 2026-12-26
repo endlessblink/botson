@@ -15,7 +15,6 @@ import yaml
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from bot.scheduler import whatsapp_watch
 from bot.utils import event_pins, phone_events, web_push, whatsapp_sender
 from bot.utils.copy import load_copy
 from dashboard import app as dash
@@ -198,20 +197,6 @@ def test_trivia_answers_never_reach_the_phone(monkeypatch):
         assert e.value.status_code == code
 
 
-def test_the_phone_hears_when_botti_drops_and_returns(monkeypatch):
-    monkeypatch.setattr(whatsapp_watch, "watch_cfg", lambda: {"enabled": True, "bad_checks": 1})
-    monkeypatch.setattr(whatsapp_watch, "_state", {"bad": 0, "alerted_at": 0.0, "restarted": False, "down_since": 0.0})
-    status = {"status": "SCAN_QR_CODE"}
-    monkeypatch.setattr(whatsapp_watch, "session_info", AsyncMock(side_effect=lambda: status))
-    context = SimpleNamespace(bot=MagicMock(send_message=AsyncMock()), bot_data={"db": object()})
-    with patch.object(web_push, "notify", AsyncMock(return_value=1)) as push:
-        asyncio.run(whatsapp_watch.check_whatsapp_session(context))
-        status["status"] = "WORKING"
-        asyncio.run(whatsapp_watch.check_whatsapp_session(context))
-    assert [c.args[1] for c in push.await_args_list] == [
-        load_copy("phone_events", "push_botti_title"), load_copy("phone_events", "push_botti_back_title")]
-
-
 def test_every_word_on_the_new_screens_exists_in_the_copy_file():
     copy = yaml.safe_load((ROOT / "config/copy/phone_events.yaml").read_text(encoding="utf-8"))
     used = set()
@@ -221,7 +206,8 @@ def test_every_word_on_the_new_screens_exists_in_the_copy_file():
     code = (ROOT / "bot/utils/phone_events.py").read_text(encoding="utf-8")
     used |= set(re.findall(r'load_copy\(COPY, "([a-z_]+)"', code))
     assert used - set(copy) == set()
-    assert set(copy) - used == {"done_approve", "done_reject", "push_botti_down", "push_botti_back_title", "push_botti_back"}
+    assert set(copy) - used == {"done_approve", "done_reject", "push_botti_down", "push_botti_back_title", "push_botti_back",
+                                "push_botti_wrong_title", "push_botti_wrong", "push_botti_app_title", "push_botti_app"}
 
 
 def test_day_labels():

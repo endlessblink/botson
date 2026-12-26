@@ -250,7 +250,7 @@ def _setup_reload_watcher(app):
     app.job_queue.run_repeating(pin_job, interval=int(pins_cfg().get("check_minutes", 10)) * 60,
                                 first=60, name="event_pin_sync")
 
-    # Botty's WhatsApp login: DM the admins when it drops, once when it is back.
+    # Botty down: phone notification and admin DM, once, and once when it is back.
     from .scheduler.whatsapp_watch import check_whatsapp_session, watch_cfg
     app.job_queue.run_repeating(check_whatsapp_session, interval=int(watch_cfg().get("interval_s", 120)),
                                 first=45, name="whatsapp_watch")
