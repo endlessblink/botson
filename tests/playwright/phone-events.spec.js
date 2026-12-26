@@ -29,7 +29,7 @@ test.beforeEach(async ({ page }) => {
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 
 test('a waiting request is counted on the home screen, listed, and opens as a card', async ({ page }) => {
-  await expect(page.locator('#s-home a[href="#waiting"] .n')).toHaveText('4');
+  await expect(page.locator('#s-home a[href="#waiting"] .n')).toHaveText('5');
   await page.locator('#s-home a[href="#events"]').click();
   await expect(page.locator('#s-events')).toContainText('1 מגיעים, 1 אולי');
   await expect(page.locator('#s-events')).not.toContainText('אירוע שכבר עבר');
