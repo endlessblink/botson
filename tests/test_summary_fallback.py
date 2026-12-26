@@ -6,6 +6,7 @@ import asyncio
 import os
 import stat
 import time
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -114,6 +115,40 @@ def test_a_codex_timeout_kills_the_child_too(monkeypatch, wrapper, tmp_path):
     child = int(pidfile.read_text())
     time.sleep(0.2)
     assert not _alive(child), "the CLI's child kept running after the timeout"
+
+
+@pytest.fixture
+def where_codex_runs(monkeypatch, tmp_path):
+    """A stand-in codex that answers with its --cd folder, its own folder, and the names of the files in both."""
+    script = tmp_path / "fake-codex"
+    script.write_text(
+        "#!/bin/sh\n"
+        'while [ $# -gt 0 ]; do case "$1" in --cd) cd_dir=$2; shift 2 ;; --output-last-message) out=$2; shift 2 ;; *) shift ;; esac; done\n'
+        'cat > /dev/null\n'
+        '{ echo "$cd_dir"; pwd; ls -A "$cd_dir" .; } > "$out"\n')
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(dash, "_codex_binary_path", lambda: str(script))
+    monkeypatch.setattr(dash, "_ensure_codex_home_dir", lambda *a, **k: None)
+    monkeypatch.setattr(dash, "_generate_via_cli", AsyncMock(side_effect=AssertionError("codex should have answered")))
+
+
+@pytest.mark.real_cli_runner
+def test_bottys_requests_run_codex_away_from_this_repos_agent_rules(where_codex_runs):
+    """24-25.12.2026: Codex started in the repo, obeyed AGENTS.md ("read the real chat before any group-content
+    proposal") and refused to write Botty's trivia."""
+    answer, provider, _ = asyncio.run(dash._summarize_with_fallback("x"))
+    cd_dir, cwd, *files = answer.splitlines()
+    repo = dash.BASE_DIR.parent.resolve()
+    for folder in (cd_dir, cwd):
+        assert repo not in [Path(folder), *Path(folder).parents], f"codex ran inside the repo: {folder}"
+        assert not Path(folder).exists(), "the empty folder was left behind"
+    assert provider == "codex" and not {"AGENTS.md", "CLAUDE.md", "config"} & set(files)
+
+
+@pytest.mark.real_cli_runner
+def test_the_dashboards_own_generation_still_runs_codex_in_the_repo(where_codex_runs):
+    answer = asyncio.run(dash._generate_via_codex_cli("x", timeout=10))
+    assert Path(answer.splitlines()[0]).resolve() == dash.BASE_DIR.parent.resolve() and "AGENTS.md" in answer
 
 
 @pytest.mark.real_cli_runner

@@ -143,6 +143,15 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
                     ]}
             waiting.append(item)
             days.setdefault(b["slot_date"], []).append(item)
+        elif status == "wa_proposed":
+            waiting.append({**base, "time": "", "tone": "wait", "where": _t(copy, "page_where_whatsapp"),
+                            "when": _t(copy, "page_when_botti"), "state": _t(copy, "page_state_waiting"),
+                            "editable": True, "plan": _t(copy, "page_when_botti"),
+                            "actions": [
+                                _action(copy, "approve_botti", "bank", "approve", primary=True),
+                                _action(copy, "swap", "bank", "swap"),
+                                _action(copy, "skip_botti", "bank", "skip"),
+                            ]})
         elif status == "whatsapp":
             botti.append({**base, "time": "", "tone": "botti", "where": _t(copy, "page_where_whatsapp"),
                           "state": _t(copy, "page_state_botti"),
@@ -163,7 +172,7 @@ def build(*, today: date, messages: list[dict], bank: list[dict], copy: dict,
 
     # Quick actions sit on the row itself (operator 2026-12-09: "not open every message");
     # the sheet stays for editing. Short labels, same endpoints as the sheet.
-    quick_keys = ("approve", "publish", "swap", "skip_slot", "own", "to_botson", "cancel_botti", "cancel", "restore")
+    quick_keys = ("approve", "approve_botti", "skip_botti", "publish", "swap", "skip_slot", "own", "to_botson", "cancel_botti", "cancel", "restore")
     for group in (waiting, botti, *days.values()):
         for item in group:
             if "quick" in item:

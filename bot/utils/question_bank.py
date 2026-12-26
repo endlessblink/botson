@@ -33,8 +33,9 @@ FEEDBACK_SOURCE = "question_bank"
 
 # Row states. proposed = holds a slot and waits for the operator; backup = ready
 # replacement for a slot; approved = scheduled to Telegram; whatsapp = handed to
-# Botty's quiet-group pool; wa_used = Botty posted it; replaced/rejected = out.
-STATES = ("proposed", "backup", "approved", "whatsapp", "wa_used", "replaced", "rejected", "sent")
+# Botty's quiet-group pool; wa_used = Botty posted it; replaced/rejected = out;
+# wa_proposed = offered for WhatsApp, waits for the operator.
+STATES = ("proposed", "wa_proposed", "backup", "approved", "whatsapp", "wa_used", "replaced", "rejected", "sent")
 
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS question_bank ("
@@ -659,6 +660,61 @@ async def autofill(db, cfg: dict, today: date, requested: int | None = None) -> 
     return filled
 
 
+async def fill_whatsapp(db, cfg: dict, today: date) -> list[dict]:
+    """Keep Botty's quiet-group stock from running out (operator 2026-12-25): when the approved
+    questions plus the ones already waiting (calendar drafts for WhatsApp included) are fewer
+    than whatsapp_min_ready, offer ready spares for WhatsApp. Nothing is posted before the
+    operator approves it."""
+    if not cfg.get("whatsapp_source", True):
+        return []
+    async with db._db.execute(
+        """SELECT (SELECT COUNT(*) FROM question_bank WHERE status IN ('whatsapp', 'wa_proposed'))
+                + (SELECT COUNT(*) FROM scheduled_messages WHERE target_group = 'whatsapp'
+                    AND status IN ('draft', 'scheduled') AND scheduled_date >= ?)""",
+        (today.isoformat(),),
+    ) as cur:
+        ready = int((await cur.fetchone())[0])
+    offered = []
+    for _ in range(int(cfg.get("whatsapp_min_ready") or 0) - ready):
+        row = await _whatsapp_offer(db, cfg)
+        if not row:
+            break
+        offered.append(row)
+    return offered
+
+
+async def _whatsapp_offer(db, cfg: dict) -> dict | None:
+    spare = await _clean_spare(
+        db, cfg, "SELECT * FROM question_bank WHERE status = 'backup' AND slot_date IS NULL ORDER BY id", ())
+    if not spare:
+        return None
+    await set_status(db, spare["id"], "wa_proposed")
+    return await get(db, spare["id"])
+
+
+async def _act_whatsapp_offer(db, row: dict, action: str, cfg: dict, text: str | None) -> dict:
+    """The operator's decision on a question offered for WhatsApp."""
+    row_id = row["id"]
+    if action in {"approve", "edit"}:
+        body = " ".join(str(text or "").split()) if action == "edit" else row["text"]
+        if not body:
+            return {"ok": False, "error": "empty", "row": row}
+        await set_status(db, row_id, "whatsapp", text=body)
+        if action == "edit":
+            await record_feedback(db, row, "accepted_after_edit", corrected=body)
+        else:
+            await record_feedback(db, row, "accepted")
+        return {"ok": True, "row": await get(db, row_id)}
+    if action in {"swap", "skip"}:
+        swap = action == "swap"
+        await set_status(db, row_id, "replaced" if swap else "rejected", review_note="removed from WhatsApp by operator")
+        await record_feedback(db, row, "rejected", reason_key="feedback_swapped" if swap else "feedback_removed")
+        await retire_like(db, cfg, [row["text"]])
+        return {"ok": True, "row": await get(db, row_id),
+                "replacement": await _whatsapp_offer(db, cfg) if swap else None}
+    return {"ok": False, "error": "not_open", "row": row}
+
+
 async def _backup_into_slot(db, row: dict, cfg: dict | None = None) -> dict | None:
     backup = await next_backup(db, row, cfg)
     if not backup:
@@ -672,6 +728,8 @@ async def act(db, row_id: int, action: str, cfg: dict, *, text: str | None = Non
     row = await get(db, row_id)
     if not row or action not in ACTIONS:
         return {"ok": False, "error": "unknown"}
+    if row["status"] == "wa_proposed":
+        return await _act_whatsapp_offer(db, row, action, cfg, text)
     if action == "whatsapp" and row["status"] == "backup" and not row.get("slot_date"):
         await set_status(db, row_id, "whatsapp")
         await record_feedback(db, row, "accepted")
