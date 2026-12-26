@@ -6842,18 +6842,21 @@ async def _generate_via_codex_cli(prompt: str, *, timeout: int | None = None, co
     env = codex_cli_env()
     real_home = env.get("HOME") or resolve_claude_home()
     _ensure_codex_home_dir(real_home, context="planner-codex")
-    repo_root = BASE_DIR.parent
 
     import tempfile
 
     fd, output_path = tempfile.mkstemp(prefix="botson-codex-", suffix=".txt")
     os.close(fd)
+    # Botty's requests bring all their own instructions. In the repo, Codex also obeys AGENTS.md, whose
+    # content rules made it refuse Botty's trivia (24.12.2026), so they run in an empty folder.
+    empty_dir = tempfile.TemporaryDirectory(prefix="botson-codex-") if context == "whatsapp-summary" else None
+    workdir = empty_dir.name if empty_dir else str(BASE_DIR.parent)
     try:
         cmd = [
             "codex", "exec",
             "--sandbox", "read-only",
             "--skip-git-repo-check",
-            "--cd", str(repo_root),
+            "--cd", workdir,
             "--output-last-message", output_path,
             "-",
         ]
@@ -6873,6 +6876,7 @@ async def _generate_via_codex_cli(prompt: str, *, timeout: int | None = None, co
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env,
+            cwd=empty_dir.name if empty_dir else None,
             start_new_session=True,  # its own process group: a timeout kills all of it
         )
         codex_budget = timeout or cli_timeout_seconds("codex", 120)
@@ -6907,6 +6911,8 @@ async def _generate_via_codex_cli(prompt: str, *, timeout: int | None = None, co
     finally:
         try:
             Path(output_path).unlink(missing_ok=True)
+            if empty_dir:
+                empty_dir.cleanup()
         except Exception:
             pass
 
