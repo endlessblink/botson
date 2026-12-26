@@ -365,7 +365,7 @@ function openItem(ref) {
 
 // What just happened is said in words on the next screen; a question can be taken back from there.
 function finish(a, item) {
-  const undo = a.endpoint === 'bank' && ['approve', 'edit', 'skip'].includes(a.action) ? item.id : 0;
+  const undo = a.endpoint === 'bank' && ['approve', 'edit', 'skip'].includes(a.action) && !a.key.endsWith('_botti') ? item.id : 0;
   if (COPY.done[a.key]) sessionStorage.setItem('qDone', JSON.stringify({text: COPY.done[a.key], undo}));
   if (location.hash.startsWith('#waiting')) history.replaceState(null, '', deckNext());
   else if (location.hash.startsWith('#write/')) history.replaceState(null, '', '#write');

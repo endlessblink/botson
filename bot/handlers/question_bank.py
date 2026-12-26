@@ -418,6 +418,9 @@ async def _autofill(db: Database, cfg: dict, requested: int | None = None) -> in
     filled = await qb.autofill(db, cfg, datetime.now(_TZ).date(), requested)
     if filled:
         await _push(db, "push_ready", count=len(filled))
+    offered = await qb.fill_whatsapp(db, cfg, datetime.now(_TZ).date())
+    if offered:
+        await _push(db, "push_whatsapp", count=len(offered))
     return len(filled)
 
 
