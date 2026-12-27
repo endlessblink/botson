@@ -5,7 +5,7 @@ import random
 import re
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -143,11 +143,12 @@ class ApprovalPathTests(unittest.IsolatedAsyncioTestCase):
         self.db = Database(os.path.join(self.tmp.name, "t.db"))
         await self.db.init()
         await qb.ensure_schema(self.db)
+        day = (date.today() + timedelta(days=7)).isoformat()  # still ahead: a passed hour is not approved as it is
         rows = [
-            {"text": HEB, "category_key": "movies", "slot_date": "2026-12-13", "slot_time": "18:00",
+            {"text": HEB, "category_key": "movies", "slot_date": day, "slot_time": "18:00",
              "status": "proposed"},
             {"text": "איזו סדרה הייתם מוחקים מהזיכרון כדי לראות שוב?", "category_key": "movies",
-             "slot_date": "2026-12-13", "slot_time": "18:00", "status": "backup"},
+             "slot_date": day, "slot_time": "18:00", "status": "backup"},
             {"text": "מה המנה הטבעונית שהכי הפתיעה אתכם?", "category_key": "vegan", "slot_date": None,
              "slot_time": None, "status": "backup"},
         ]

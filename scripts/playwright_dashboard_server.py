@@ -93,6 +93,10 @@ async def _seed_questions(db: Database) -> None:
     await db.create_scheduled_message(
         text="בוקר טוב! איך נפתח השבוע אצלכם?", message_type="morning", channel_topic_id=4037,
         target_group="main", scheduled_date=day(2), scheduled_time="08:30", status="scheduled")
+    # Written by an agent for WhatsApp: a draft that waits for the operator.
+    await db.create_scheduled_message(
+        text="איזה ריח מחזיר אתכם ישר לילדות?", message_type="discussion", channel_topic_id=None,
+        target_group="whatsapp", scheduled_date=day(5), scheduled_time="17:00", status="draft")
 
 
 async def _seed_events(db: Database) -> None:
