@@ -232,16 +232,17 @@ Trivia and Emoji Night announcements use **`message_type="trivia_warmup_rsvp"`**
 
 ## Deploy
 
-**VPS is a deploy target, not a workspace.** Never edit `/opt/robotnik/*` files directly on the VPS. Every change goes through: commit on local → push → run `scripts/deploy.sh` on VPS.
+**VPS is a deploy target, not a workspace.** Never edit `/opt/robotnik/*` files directly on the VPS. Every change goes through a pull request; the Assembly Line merges and releases it, and goes back by itself when the bot does not start well (`deploy/line/README.md`). Never push main or release by hand.
 
-VPS at `/opt/robotnik` is a git checkout tracking `origin/main`, owned by `botson:botson`. Standard workflow:
+VPS at `/opt/robotnik` is a git checkout tracking `origin/main`, owned by `botson:botson`. By hand only to restart the version that is live (on the VPS):
 
 ```bash
-git push origin main
-ssh -i ~/.ssh/id_ed25519 root@84.46.253.137 '/opt/robotnik/scripts/deploy.sh'
+/opt/robotnik/scripts/vps-admin.sh restart both
 ```
 
-`deploy.sh` runs `git fetch + reset --hard origin/main` as `botson`, reinstalls pinned deps, and restarts both services. Migrations self-run on bot startup via `Database._migrate()` (idempotent `CREATE TABLE IF NOT EXISTS` + `ALTER TABLE`).
+To go back to an older version, open a pull request that reverts the change.
+
+`deploy.sh`, which the line runs, does `git fetch + reset --hard origin/main` as `botson`, reinstalls pinned deps, and restarts both services. Migrations self-run on bot startup via `Database._migrate()` (idempotent `CREATE TABLE IF NOT EXISTS` + `ALTER TABLE`).
 
 Before starting a session or merging a risky PR, verify the VPS matches origin:
 
@@ -251,7 +252,7 @@ scripts/verify-sync.sh       # exits 0 if clean and in sync, 1 on drift
 
 `media/covers/`, `data/`, `.env`, `.doppler/`, `backups/` are in `.gitignore` and never touched by deploys.
 
-**Never use rsync from local working tree** — it captures unstaged changes and overwrites VPS file ownership (`botson` → `endlessblink`), breaking the systemd services. Always deploy from a committed git state via `deploy.sh`.
+**Never use rsync from local working tree** — it captures unstaged changes and overwrites VPS file ownership (`botson` → `endlessblink`), breaking the systemd services. Releases come only from committed git state, through the line.
 
 ## Hermes Operator Alias
 

@@ -69,6 +69,9 @@ _IL_TZ = ZoneInfo("Asia/Jerusalem")
 # if cleanup doesn't run (e.g. --keep, or the harness crashes mid-run).
 SMOKE_MARKER = "[e2e-den-smoke]"
 
+# A send renders and posts the item before it answers; a facts_tidbit was measured at 24 s.
+SEND_TIMEOUT_S = 90
+
 
 @dataclass
 class SmokePlan:
@@ -129,14 +132,14 @@ class DashboardClient:
         if not any(c.name == "session" for c in self._cookie_jar):
             raise RuntimeError("login appeared to succeed but no session cookie was set")
 
-    def _request(self, method: str, path: str, payload: Any | None = None) -> Any:
+    def _request(self, method: str, path: str, payload: Any | None = None, *, timeout: int = 30) -> Any:
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         headers = {"Content-Type": "application/json"} if data else {}
         req = urllib.request.Request(
             f"{self.base_url}{path}", data=data, headers=headers, method=method,
         )
         try:
-            with self._opener.open(req, timeout=30) as resp:
+            with self._opener.open(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8")
         except urllib.error.HTTPError as e:
             raw = e.read().decode("utf-8", errors="replace")
@@ -171,7 +174,8 @@ class DashboardClient:
         return int(resp["id"])
 
     def send_now(self, msg_id: int, target: str = "test") -> dict:
-        resp = self._request("POST", f"/api/calendar/{msg_id}/send-now", {"target": target})
+        resp = self._request("POST", f"/api/calendar/{msg_id}/send-now", {"target": target},
+                             timeout=SEND_TIMEOUT_S)
         if not isinstance(resp, dict):
             raise RuntimeError(f"send_now: unexpected response shape: {resp!r}")
         return resp
@@ -190,17 +194,18 @@ class DashboardClient:
 
 
 def _default_plans() -> list[SmokePlan]:
+    # The texts are Hebrew because send-now refuses a custom post or a poll without it, for the test group too.
     marker_ts = datetime.now(_IL_TZ).strftime("%H:%M:%S")
     return [
         SmokePlan(
             label="plain custom text",
             message_type="custom",
-            text=f"{SMOKE_MARKER} plain text probe @ {marker_ts}",
+            text=f"{SMOKE_MARKER} בדיקה שבועית של הודעת טקסט @ {marker_ts}",
         ),
         SmokePlan(
             label="poll with three options",
             message_type="poll",
-            text=f"{SMOKE_MARKER} poll probe @ {marker_ts}",
+            text=f"{SMOKE_MARKER} בדיקה שבועית של סקר @ {marker_ts}",
             poll_options=["א", "ב", "ג"],
         ),
         SmokePlan(

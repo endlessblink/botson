@@ -20,10 +20,20 @@ Tests: `pytest tests/test_line_release.py`.
 
 For one approved release only: add `--only <full sha of the merge commit>`, and remove the `release` entry afterwards.
 
+| Exit | Release |
+|---|---|
+| 0 | live and healthy on the commit; with `--check`: it may go out |
+| 1 | refused, nothing changed; or it went back and the old version runs; or a person is needed. The last lines say which |
+| 2 | wrong use: an unknown option, no `--host`, no `PC_CI_SHA`, or another checkout |
+| 75 | not now, nothing changed: a game, another release is running, or another commit than the one in `--only` |
+
+After 75 the line asks again every half hour, for as long as it hears 75.
+
 ## What a release does
 
-- Refuses, before changing anything, when code was edited on the server, a service is down, main has moved on, or a game is
-  on or starts within 20 minutes (a restart ends a running game).
+- Refuses, before changing anything, when code was edited on the server, a service is down, or main has moved on.
+- Says "not now" (75), before changing anything, when a game is on or starts within 20 minutes (a restart ends a running game).
+  A game started by hand counts too: an open puzzle session, or a trivia round in the bot's log of the last two hours.
 - Restarts the bot and the dashboard. The arcade is a separate service and is not touched.
 - Keeps `config/settings.yaml` and `config/community_participation.yaml` as people changed them on the server. Going back
   keeps them too, also changes made after the new version came up.

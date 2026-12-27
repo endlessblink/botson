@@ -4,6 +4,7 @@ A stand-in ssh runs the server's commands here, against a fake server folder wit
 preserve_settings.py run. No test reaches a server or Telegram.
 """
 
+import fcntl
 import os
 import sqlite3
 import subprocess
@@ -66,6 +67,7 @@ class Server:
             (self.srv / ".venv/bin" / tool).chmod(0o755)
         (self.srv / "data").mkdir()
         self.sql("CREATE TABLE scheduled_messages (message_type TEXT, status TEXT, scheduled_date DATE, scheduled_time TIME)")
+        self.sql("CREATE TABLE emoji_puzzle_sessions (status TEXT, started_at TIMESTAMP)")
         # what people changed on the server
         (self.srv / "config/settings.yaml").write_text(yaml.safe_dump({"trivia": "off", "greeting": "old"}))
         (self.srv / "config/community_participation.yaml").write_text(yaml.safe_dump({"revision": 3}))
@@ -239,17 +241,109 @@ def test_waits_for_a_game(server, minutes, status, refused):
     at = datetime.now() + timedelta(minutes=minutes)
     server.sql(f"INSERT INTO scheduled_messages VALUES ('trivia_round', '{status}', '{at:%Y-%m-%d}', '{at:%H:%M}')")
     code, out = server.release(server.commit({"app.py": "2\n"}), "--check")
-    assert (code == 1) is refused, out
+    assert code == (75 if refused else 0), out
     assert ("a game is on" in out) is refused
+
+
+@pytest.mark.parametrize(("session", "log", "waits"), [
+    (("active", -7), "", True), (("completed", -7), "", False), (("active", -600), "", False),   # left open by a crash long ago
+    (None, "trivia_round: trigger launching round chat=1", True), (None, "trivia_round: handlers registered", False)])
+def test_waits_for_a_game_the_calendar_does_not_show(server, session, log, waits):
+    now = datetime.now()
+    if session:
+        server.sql(f"INSERT INTO emoji_puzzle_sessions VALUES ('{session[0]}', '{now + timedelta(minutes=session[1]):%Y-%m-%d %H:%M:%S}')")
+    if log:
+        with open(server.srv / "data/bot.log", "a") as f:
+            f.write(f"{now - timedelta(minutes=5):%Y-%m-%d %H:%M:%S},000 - bot - INFO - {log}\n")
+    code, out = server.release(server.commit({"app.py": "2\n"}))
+    assert code == (75 if waits else 0), out
+    assert (server.head() == server.v1) is waits
+    assert server.restarted() is not waits
+
+
+def test_waits_while_another_release_runs(server):
+    (server.tmp / "keep").mkdir()
+    with open(server.tmp / "keep/.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        code, out = server.release(server.commit({"app.py": "2\n"}))
+    assert code == 75, out
+    assert "another release is running; nothing was changed" in out
+    assert server.head() == server.v1 and not server.restarted()
 
 
 def test_check_changes_nothing_and_only_limits_the_release(server):
     v2 = server.commit({"app.py": "2\n"})
     assert server.release(v2, "--check")[0] == 0
     code, out = server.release(v2, "--only", server.v1)
-    assert code == 1
-    assert "REFUSED: only" in out
+    assert code == 75
+    assert "not now: only" in out
     assert not (server.tmp / "keep").exists()
     assert not list((server.tmp / "runs").iterdir())
     assert server.head() == server.v1
     assert server.release(v2, "--only", v2)[0] == 0
+
+
+# scripts/deploy.sh run by hand on the server, as CLAUDE.md describes it: it may only add to what is live.
+def by_hand(server):
+    done = subprocess.run(["bash", server.srv / "scripts/deploy.sh"], cwd=server.srv, capture_output=True, text=True, timeout=60,
+                          env={**server.env, "SKIP_HARDCODED_GUARDIAN": "1"})
+    return done.returncode, done.stdout + done.stderr
+
+
+def refused_by_hand(server, reason):
+    before, settings = server.head(), server.settings()
+    code, out = by_hand(server)
+    assert code == 1, out
+    assert reason in out and "Assembly Line" in out, out
+    assert server.head() == before and server.settings() == settings and not server.restarted()
+    assert not list((server.srv / "config").glob("*.lock")), "refused before it touched anything"
+
+
+def test_by_hand_goes_out_when_everything_live_is_in_it(server):
+    v2 = server.commit({"app.py": "2\n"})
+    code, out = by_hand(server)
+    assert code == 0, out
+    assert server.head() == v2 and server.restarted()
+
+
+def test_by_hand_refuses_when_the_live_commit_is_not_in_main(server):
+    (server.srv / "app.py").write_text("only here\n")
+    subprocess.run(["git", "commit", "-qam", "x"], cwd=server.srv, check=True, env=server.env)
+    (server.srv / "data/bot.version").write_text(server.head()[:7] + "\n")
+    server.commit({"app.py": "2\n"})
+    refused_by_hand(server, "is not part of")
+
+
+def test_by_hand_refuses_when_the_running_bot_is_on_a_commit_that_is_not_in_main(server):
+    server.git("checkout", "-qb", "other")
+    other = server.commit({"app.py": "other\n"})
+    server.git("checkout", "-q", "main")
+    server.commit({"app.py": "2\n"})
+    subprocess.run(["git", "fetch", "-q", "origin", "other"], cwd=server.srv, check=True, env=server.env)
+    (server.srv / "data/bot.version").write_text(other[:7] + "\n")
+    refused_by_hand(server, "is not part of")
+
+
+@pytest.mark.parametrize("version", [None, "", "unknown\n"])
+def test_by_hand_refuses_when_it_cannot_tell_what_runs(server, version):
+    server.commit({"app.py": "2\n"})
+    record = server.srv / "data/bot.version"
+    record.unlink() if version is None else record.write_text(version)
+    refused_by_hand(server, "does not say which commit runs")
+
+
+def test_by_hand_refuses_edited_code_and_a_file_only_the_server_has(server):
+    server.commit({"app.py": "2\n", "new.py": "from git\n"})
+    (server.srv / "new.py").write_text("only here\n")
+    refused_by_hand(server, "new.py")
+    (server.srv / "new.py").unlink()
+    (server.srv / "app.py").write_text("edited here\n")
+    refused_by_hand(server, "app.py")
+
+
+def test_by_hand_the_same_version_can_always_be_started_again(server):
+    (server.srv / "app.py").write_text("edited here\n")
+    (server.srv / "data/bot.version").unlink()
+    code, out = by_hand(server)
+    assert code == 0, out
+    assert server.restarted() and (server.srv / "app.py").read_text() == "edited here\n"
