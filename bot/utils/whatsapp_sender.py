@@ -57,6 +57,24 @@ def _config() -> tuple[str, str, str]:
     return base, key, session
 
 
+def sent_message_id(data) -> str | None:
+    """The full id of a message WAHA just sent. GOWS gives "id"; NOWEB (Botty's connection since
+    2026-12-29) gives it only for polls, and for text and pictures WhatsApp's own "key"."""
+    if not isinstance(data, dict):
+        return None
+    msg_id = data.get("id")
+    if isinstance(msg_id, dict):
+        msg_id = msg_id.get("_serialized")
+    if msg_id:
+        return str(msg_id)
+    key = data.get("key")
+    if not (isinstance(key, dict) and key.get("id") and key.get("remoteJid")):
+        return None
+    jid = lambda value: re.sub(r"(:\d+)?@s\.whatsapp\.net$", "@c.us", str(value))  # as WAHA writes it
+    parts = ["true" if key.get("fromMe") else "false", jid(key["remoteJid"]), str(key["id"])]
+    return "_".join(parts + ([jid(key["participant"])] if key.get("participant") else []))
+
+
 async def _post(path: str, payload: dict) -> str | None:
     base, key, session = _config()
     body = {"session": session, **payload}
@@ -67,10 +85,7 @@ async def _post(path: str, payload: dict) -> str | None:
         data = resp.json()
     except ValueError:
         return None
-    msg_id = data.get("id") if isinstance(data, dict) else None
-    if isinstance(msg_id, dict):
-        msg_id = msg_id.get("_serialized")
-    return str(msg_id) if msg_id else None
+    return sent_message_id(data)
 
 
 def pin_base() -> str:
@@ -202,11 +217,13 @@ async def delivery_ack(chat_id: str, msg_id: str) -> int | None:
     return int(ack) if ack is not None else None
 
 
-async def confirm_delivery(chat_id: str, msg_id: str | None, *, attempts: int = 5, delay_s: float = 3.0) -> int | None:
+async def confirm_delivery(chat_id: str, msg_id: str | None, *, attempts: int = 10, delay_s: float = 3.0) -> int | None:
     """Poll until WhatsApp reports the message reached its server (ack >= 1) or failed (-1).
 
     WAHA answers 201 even when WhatsApp later rejects the message (e.g. the
     account was removed from the group), so the HTTP status alone is not proof.
+    On NOWEB a group message is confirmed only when a member's phone got it, which
+    can take longer than a server ack, hence about half a minute of patience.
     Returns the last ack seen (None when it could not be read).
     """
     if not msg_id:
