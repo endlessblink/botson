@@ -45,6 +45,7 @@ function triviaShow(t) {
     return li;
   }));
   if (t.status === 'pending') el('more-sub').textContent = EV_COPY.trivia_home;
+  if (location.hash === '#more/trivia') el('trivia').scrollIntoView({block: 'center'}); // from the notification
 }
 async function triviaDecide(approve) {
   const buttons = [el('trivia-yes'), el('trivia-no')];

@@ -1910,7 +1910,7 @@ self.addEventListener('push', (event) => {
   try { data = event.data ? event.data.json() : {}; } catch (_) {}
   event.waitUntil(self.registration.showNotification(data.title || '', {
     body: data.body || '', dir: 'rtl', lang: 'he', icon: '/static/favicon.svg',
-    data: {url: data.url || '/questions'}, tag: data.url || '/questions', renotify: true,
+    data: {url: data.url || '/questions'}, tag: data.url || '/questions', renotify: !data.silent, silent: !!data.silent,
   }));
 });
 self.addEventListener('notificationclick', (event) => {
@@ -4977,21 +4977,14 @@ async def cancel_published_event(event_id: int, request: Request, db: Database =
 
 
 async def _botty_trivia(method: str, path: str, body: dict | None = None) -> dict:
-    """Botty's trivia draft API, on the same address and key as its throttle report."""
-    from urllib.parse import urljoin
+    """Botty's trivia draft API. The bot asks the same one for the phone notification."""
+    from bot.utils import botty_api
 
-    import httpx
-
-    base = os.getenv("WHATSAPP_THROTTLE_REPORT_URL", "").strip()
-    key = os.getenv("WHATSAPP_WAHA_API_KEY", "").strip()
-    if not base or not key:
-        raise HTTPException(status_code=503, detail="Botty not configured")
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.request(method, urljoin(base, path), json=body, headers={"X-Api-Key": key})
-        resp.raise_for_status()
-        data = resp.json()
-    except (httpx.HTTPError, ValueError) as exc:
+        data = await botty_api.request(method, path, body)
+    except botty_api.BottyNotConfigured:
+        raise HTTPException(status_code=503, detail="Botty not configured")
+    except botty_api.BottyUnavailable as exc:
         logger.warning("botty trivia %s failed: %s", path, exc)
         raise HTTPException(status_code=502, detail="Botty unavailable")
     # The operator plays too: only these fields go on, so an answer can never slip through.

@@ -294,7 +294,7 @@
 
 <script>
 const ITEMS = {{ view['items']|tojson }};
-const COPY = {{ {'save': c.page_do_save_text, 'move': c.page_do_move, 'error': c.page_error, 'no_free_day': c.page_no_free_day, 'no_spare': c.page_no_spare, 'already_sent': c.page_info_only, 'past_due': c.page_past, 'publish_moved': c.page_do_publish_moved, 'slot_clash': p.games_clash, 'own_empty': c.page_own_empty, 'blocked': c.page_push_blocked, 'sent': c.page_push_sent, 'done': c.page_done or {}}|tojson }};
+const COPY = {{ {'save': c.page_do_save_text, 'move': c.page_do_move, 'error': c.page_error, 'no_free_day': c.page_no_free_day, 'no_spare': c.page_no_spare, 'already_sent': c.page_info_only, 'past_due': c.page_past, 'publish_moved': c.page_do_publish_moved, 'slot_clash': p.games_clash, 'own_empty': c.page_own_empty, 'blocked': c.page_push_blocked, 'push_refused': c.page_push_refused, 'sent': c.page_push_sent, 'done': c.page_done or {}}|tojson }};
 const SCREENS = ['home', 'waiting', 'events', 'week', 'write', 'more', 'settings', 'games'];
 let current = null;
 let note = ''; // what really happened, when it is not what the button says
@@ -490,7 +490,7 @@ async function pushOn(button) {
     const response = await fetch('/api/push/subscribe', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(sub.toJSON())});
     if (!response.ok) throw new Error('subscribe');
     await pushState();
-  } catch (_) { alert(COPY.error); button.disabled = false; }
+  } catch (e) { alert(e.name === 'AbortError' ? COPY.push_refused : COPY.error); button.disabled = false; }
 }
 
 async function pushTest(button) {
