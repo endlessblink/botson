@@ -11,6 +11,8 @@ import base64
 import json
 import logging
 import os
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,18 @@ async def subscribe(db, subscription: dict) -> bool:
     return True
 
 
+def _silent_now(now: datetime | None = None) -> bool:
+    """Night hours: questions are refilled around midnight, and that must not wake anyone."""
+    from .config import get_settings
+
+    cfg = (get_settings() or {}).get("phone_push") or {}
+    start, end = str(cfg.get("silent_from") or ""), str(cfg.get("silent_until") or "")
+    if not start or not end:
+        return False
+    clock = (now or datetime.now(ZoneInfo("Asia/Jerusalem"))).strftime("%H:%M")
+    return start <= clock < end if start <= end else clock >= start or clock < end
+
+
 def _contact() -> str:
     from .config import PUBLIC_DASHBOARD_URL
 
@@ -97,7 +111,7 @@ async def notify(db, title: str, body: str, url: str = "/questions", *, key_path
     except Exception as error:  # noqa: BLE001
         logger.warning("web push setup failed: %s", error)
         return 0
-    payload = json.dumps({"title": title, "body": body, "url": url}, ensure_ascii=False)
+    payload = json.dumps({"title": title, "body": body, "url": url, "silent": _silent_now()}, ensure_ascii=False)
     sent, gone = 0, []
     for endpoint, p256dh, auth in subs:
         info = {"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}}

@@ -62,8 +62,10 @@ cancel_notice: "❌ האירוע \"{title}\" ({day}) בוטל."
 
 # Phone notifications
 push_title: "בוטסון: אירוע חדש"
-push_request: "{name} רוצה לפרסם: {title}, {day}"
-push_unknown_name: "מישהו מהקבוצה"
+push_request: "בקשה לפרסם אירוע מחכה לאישור שלך"
+push_trivia_title: "בוטי: טריוויה"
+push_trivia: "הטריוויה של {when} מחכה לאישור שלך"
+push_trivia_reminder: "הטריוויה של {when} עוד לא אושרה. בלי אישור היא לא תצא."
 push_botti_title: "בוטי התנתק מוואטסאפ"
 push_botti_down: "עד שיתחבר, הודעות ואירועים לא יגיעו לוואטסאפ."
 push_botti_wrong_title: "בוטי מחובר לחשבון הלא נכון"

@@ -255,6 +255,11 @@ def _setup_reload_watcher(app):
     app.job_queue.run_repeating(check_whatsapp_session, interval=int(watch_cfg().get("interval_s", 120)),
                                 first=45, name="whatsapp_watch")
 
+    # Botty's trivia waits for approval: phone notification, and one reminder before the game.
+    from .scheduler.trivia_alerts import alerts_cfg, check_trivia_approval
+    app.job_queue.run_repeating(check_trivia_approval, interval=int(alerts_cfg().get("check_minutes", 5)) * 60,
+                                first=75, name="trivia_approval_alert")
+
     # MTProto reconciliation catches topic changes that happened while the bot
     # was offline. Missing Telegram API credentials are logged by the job setup.
     from .scheduler.topic_sync import register_topic_sync_job
@@ -280,7 +285,8 @@ async def _reload_config(app):
         return
 
     # Save old jobs (excluding system jobs) so we can restore on failure
-    system_jobs = {"reload_watcher", "calendar_checker", "game_reminder_checker", "warmup_cleanup_checker", "whatsapp_watch"}
+    system_jobs = {"reload_watcher", "calendar_checker", "game_reminder_checker", "warmup_cleanup_checker", "whatsapp_watch",
+                   "event_pin_sync", "trivia_approval_alert"}
     old_jobs = [j for j in jq.jobs() if j.name not in system_jobs]
 
     # Remove only schedule jobs (not the reload_watcher)

@@ -44,7 +44,8 @@ def test_a_submitted_request_is_on_the_phone_page_and_notifies_the_phone(tmp_pat
         row, push = await submitted(db)
         push.assert_awaited_once()
         title, text, url = push.await_args.args[1:]
-        assert title == load_copy("phone_events", "push_title") and FORM["title"] in text
+        assert title == load_copy("phone_events", "push_title") and text == load_copy("phone_events", "push_request")
+        assert FORM["title"] not in text  # it shows on a locked screen
         assert url == f"/questions#waiting/r{row['id']}"
         return row["id"]
 
@@ -207,7 +208,8 @@ def test_every_word_on_the_new_screens_exists_in_the_copy_file():
     used |= set(re.findall(r'load_copy\(COPY, "([a-z_]+)"', code))
     assert used - set(copy) == set()
     assert set(copy) - used == {"done_approve", "done_reject", "push_botti_down", "push_botti_back_title", "push_botti_back",
-                                "push_botti_wrong_title", "push_botti_wrong", "push_botti_app_title", "push_botti_app"}
+                                "push_botti_wrong_title", "push_botti_wrong", "push_botti_app_title", "push_botti_app",
+                                "push_trivia_title", "push_trivia", "push_trivia_reminder"}
 
 
 def test_day_labels():

@@ -141,6 +141,5 @@ async def notify_request(db, req: dict, today: date) -> int:
 
     return await web_push.notify(
         db, load_copy(COPY, "push_title"),
-        load_copy(COPY, "push_request", name=req.get("requester_name") or load_copy(COPY, "push_unknown_name"),
-                  title=req.get("title") or "", day=day_label(req.get("event_date"), today)),
+        load_copy(COPY, "push_request"),  # no names or details: it shows on a locked screen
         f"/questions#waiting/r{req['id']}")

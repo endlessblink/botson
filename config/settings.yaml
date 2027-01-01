@@ -78,6 +78,17 @@ whatsapp_watch:
   repeat_hours: 24     # reminder interval while it stays down
   app_health_url: "http://127.0.0.1:3049/health"  # Botty's own app; empty = not checked
 
+# Phone notification while Botty's weekly trivia waits for approval (bot/scheduler/trivia_alerts.py)
+trivia_alerts:
+  enabled: true
+  check_minutes: 5
+  remind_hours_before: 4   # one more notification this long before the game, if it still waits
+
+# Phone notifications in these hours arrive without a sound (bot/utils/web_push.py)
+phone_push:
+  silent_from: "22:00"
+  silent_until: "08:00"
+
 # Event posts pinned silently around their date, in the Telegram group and the WhatsApp group
 # (bot/utils/event_pins.py). The two are tracked apart: one failing never touches the other.
 event_pins:

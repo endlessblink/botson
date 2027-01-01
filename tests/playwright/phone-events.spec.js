@@ -110,6 +110,30 @@ test('the trivia is approved without its answers, and a lost WhatsApp shows on t
   await expect(page.locator('#more-sub')).toHaveText('בוטי התנתק מוואטסאפ');
 });
 
+test('a tap on the trivia notification lands on the trivia, ready to approve', async ({ page }) => {
+  await page.goto('/questions?trivia=2026-12-11#more/trivia');
+  await expect(page.locator('#trivia-yes')).toBeInViewport();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/trivia-tap.png` });
+  await page.locator('#trivia-yes').click();
+  await expect(page.locator('#trivia-state')).toContainText('ביום שישי 20:30');
+});
+
+test('the phone shows the trivia notification, with a sound by day and without one at night', async ({ page, context }) => {
+  await context.grantPermissions(['notifications']);
+  await page.goto('/questions#more');
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  const cdp = await context.newCDPSession(page);
+  const found = new Promise(resolve => cdp.on('ServiceWorker.workerRegistrationUpdated', e => e.registrations[0] && resolve(e.registrations[0].registrationId)));
+  await cdp.send('ServiceWorker.enable');
+  const registrationId = await found;
+  const url = '/questions?trivia=2026-12-11#more/trivia';
+  for (const silent of [false, true]) {
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(page.url()).origin, registrationId, data: JSON.stringify({ title: 'בוטי: טריוויה', body: 'מחכה', url, silent }) });
+    await expect.poll(() => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => [n.title, n.data.url, n.silent])))
+      .toEqual([['בוטי: טריוויה', url, silent]]);
+  }
+});
+
 test('linking the pin connection: the home screen says so, a code appears, and it notices when linked', async ({ page }) => {
   let pins = 'SCAN_QR_CODE';
   trivia.status = 'approved';
